@@ -110,6 +110,35 @@ class TestVerifyIntegrity(unittest.TestCase):
         finally:
             mm_l2.write_text(original, encoding="utf-8")
 
+    def test_traceability_rejects_pipe_line_in_paragraph(self):
+        """Verifier must reject isolated pipe lines in paragraphs without GFM table delimiters."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "mm/ksft-hugetlb.md")
+            tampered = tampered.replace("## <a id=\"tests\"></a>Tests", "## <a id=\"tests\"></a>Tests\n\n| [原子明细](mm/ksft-hugetlb.md) |\n")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file 'mm/ksft-hugetlb.md'", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
+    def test_traceability_rejects_fenced_code_block_links(self):
+        """Verifier must reject links placed inside fenced markdown code blocks (``` or ~~~)."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "mm/ksft-hugetlb.md")
+            fake_block = "## <a id=\"tests\"></a>Tests\n\n```markdown\n| Header 1 | Header 2 |\n|---|---|\n| [原子明细](mm/ksft-hugetlb.md) | col2 |\n```\n"
+            tampered = tampered.replace("## <a id=\"tests\"></a>Tests", fake_block)
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file 'mm/ksft-hugetlb.md'", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
     def test_metric_count_mismatch_detected(self):
         """Verifier must detect count mismatch between Layer 2 and Layer 3."""
         mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"

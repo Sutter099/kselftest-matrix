@@ -158,19 +158,70 @@ def check_three_layer_traceability() -> list[str]:
         l2_text = parent_l2.read_text(encoding="utf-8")
         rel_link = f"{subsystem_name}/{l3_path.name}"
 
-        # Extract Tests table rows from Layer 2 (strictly lines starting and ending with '|')
+        # Strictly extract rows belonging to a genuine GFM Markdown table under ## Tests
+        # Rules: excludes fenced code blocks (``` or ~~~), requires delimiter row (|---|), and checks column count
         tests_table_rows = []
         in_tests = False
+        in_code_block = False
+        in_table = False
+        header_seen = False
+        delimiter_seen = False
+        expected_cols = 0
+
         for line in l2_text.splitlines():
             stripped = line.strip()
+
+            # Track fenced code blocks
+            if stripped.startswith(("```", "~~~")):
+                in_code_block = not in_code_block
+                if in_code_block:
+                    in_table = False
+                    header_seen = False
+                    delimiter_seen = False
+                continue
+
+            if in_code_block:
+                continue
+
+            # Check for ## Tests section heading
             if 'id="tests"' in stripped or stripped.startswith("## Tests"):
                 in_tests = True
+                in_table = False
+                header_seen = False
+                delimiter_seen = False
                 continue
             elif in_tests and stripped.startswith("## "):
                 in_tests = False
+                in_table = False
+                break
+
+            if not in_tests:
                 continue
-            if in_tests and stripped.startswith("|") and stripped.endswith("|") and not stripped.startswith("|---"):
-                tests_table_rows.append(stripped)
+
+            # Check for valid table row syntax
+            if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
+                cells = [c.strip() for c in stripped.split("|")[1:-1]]
+
+                # Check if this is a delimiter row (e.g. |---|:---:|---|)
+                is_delimiter = all(re.match(r"^:?-+:?$", c) for c in cells) and len(cells) >= 2
+                if is_delimiter and header_seen and not delimiter_seen:
+                    delimiter_seen = True
+                    in_table = True
+                    continue
+
+                if not header_seen:
+                    header_seen = True
+                    expected_cols = len(cells)
+                    continue
+
+                if in_table and delimiter_seen:
+                    if len(cells) == expected_cols:
+                        tests_table_rows.append(stripped)
+                    continue
+            else:
+                in_table = False
+                header_seen = False
+                delimiter_seen = False
 
         # Strictly require an unquoted, clickable Markdown hyperlink [label](rel_link) inside an actual table row
         l2_link_pattern = re.compile(rf"\[[^\]]+\]\({re.escape(rel_link)}(?:#[^)]+)?\)")
