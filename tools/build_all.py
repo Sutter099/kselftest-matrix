@@ -58,7 +58,7 @@ def main():
 | **`kexec`** | 快速热重启 | **NO_TESTS** | 0 | 0 / 0 / 0 | 0 / 0 / 0 | [查看索引](docs/kselftest/INDEX.md#kexec) | [改进总表](docs/kselftest/IMPROVEMENTS.md) | [看板](docs/kselftest/BACKLOG.md) |
 | **`prctl`** | 进程控制 | **NO_TESTS** | 0 | 0 / 0 / 0 | 0 / 0 / 0 | [查看索引](docs/kselftest/INDEX.md#prctl) | [改进总表](docs/kselftest/IMPROVEMENTS.md) | [看板](docs/kselftest/BACKLOG.md) |
 | **其他 137 个集合** | 驱动/文件系统/IPC | **BUILT/NO_TESTS** | 884 | 262 / 502 / 50 | 262 / 502 / 50 | [全量索引表](docs/kselftest/INDEX.md) | [改进总表](docs/kselftest/IMPROVEMENTS.md) | [看板](docs/kselftest/BACKLOG.md) |
-| **总体合计** | **150 集合** | **136 BUILT / 13 N_T / 1 ERR** | **1,129** | **439 / 511 / 112** | **445+ / 518+ / ~90** | — | — | — |
+| **总体合计** | **150 集合** | **136 BUILT / 13 N_T / 1 ERR** | **1,129** | **439 / 518 / 83** | **459 / 520 / 80** | — | — | — |
 
 ---
 

@@ -42,13 +42,13 @@ def slugify(text: str) -> str:
 
 
 def extract_anchors_from_content(content: str) -> set[str]:
-    """Collect all valid anchor IDs in a markdown document (explicit and heading slugs)."""
+    """Collect all valid anchor IDs in a markdown document with strict exact case matching."""
     anchors = set()
-    # 1. Explicit <a id="..."> and <a name="..."> tags
+    # 1. Explicit <a id="..."> and <a name="..."> tags (strictly case-sensitive)
     for match in re.finditer(r'<a\s+(?:id|name)=["\']([^"\']+)["\']', content, re.I):
-        anchors.add(match.group(1).lower())
+        anchors.add(match.group(1))
 
-    # 2. Heading slugs
+    # 2. CommonMark heading slugs (lowercase by specification)
     for line in content.splitlines():
         h_match = re.match(r"^#{1,6}\s+(.+)$", line.strip())
         if h_match:
@@ -90,11 +90,10 @@ def check_markdown_links() -> list[str]:
             if anchor:
                 target_content = target_file.read_text(encoding="utf-8")
                 valid_anchors = extract_anchors_from_content(target_content)
-                norm_anchor = anchor.lower()
 
-                if norm_anchor not in valid_anchors:
+                if anchor not in valid_anchors:
                     errors.append(
-                        f"[{md_file.relative_to(REPO_ROOT)}] Exact anchor '#{anchor}' not found in {target_file.relative_to(REPO_ROOT)}"
+                        f"[{md_file.relative_to(REPO_ROOT)}] Exact case-sensitive anchor '#{anchor}' not found in {target_file.relative_to(REPO_ROOT)}"
                     )
 
     return errors
@@ -158,13 +157,32 @@ def check_three_layer_traceability() -> list[str]:
 
         l2_text = parent_l2.read_text(encoding="utf-8")
         rel_link = f"{subsystem_name}/{l3_path.name}"
-        if rel_link not in l2_text:
-            errors.append(f"Layer 2 file {parent_l2.name} does not contain link to Layer 3 file '{rel_link}'")
 
-        # Check Layer 1 links to Layer 2
+        # Extract Tests table from Layer 2 to ensure the test inventory itself links to Layer 3
+        tests_table_lines = []
+        in_tests = False
+        for line in l2_text.splitlines():
+            stripped = line.strip()
+            if 'id="tests"' in stripped or stripped.startswith("## Tests"):
+                in_tests = True
+                continue
+            elif in_tests and stripped.startswith("## "):
+                in_tests = False
+                continue
+            if in_tests:
+                tests_table_lines.append(line)
+        tests_table_content = "\n".join(tests_table_lines)
+
+        # Strictly require a real Markdown hyperlink syntax [label](rel_link) inside the Tests table
+        l2_link_pattern = re.compile(rf"\[[^\]]+\]\({re.escape(rel_link)}(?:#[^)]+)?\)")
+        if not l2_link_pattern.search(tests_table_content):
+            errors.append(f"Layer 2 file {parent_l2.name} Tests table does not contain valid Markdown hyperlink to Layer 3 file '{rel_link}'")
+
+        # Check Layer 1 links to Layer 2 using real Markdown hyperlink syntax
         l1_link = f"docs/kselftest/subsystems/{subsystem_name}.md"
-        if l1_link not in dashboard_text:
-            errors.append(f"Layer 1 Dashboard does not link to Layer 2 file '{l1_link}'")
+        l1_link_pattern = re.compile(rf"\[[^\]]+\]\({re.escape(l1_link)}(?:#[^)]+)?\)")
+        if not l1_link_pattern.search(dashboard_text):
+            errors.append(f"Layer 1 Dashboard does not contain valid Markdown hyperlink to Layer 2 file '{l1_link}'")
 
     return errors
 
@@ -248,6 +266,47 @@ def check_metric_consistency() -> list[str]:
                 errors.append(
                     f"Dashboard total mismatch: header declares {declared_total}, scoreboard table sums to {table_sum}"
                 )
+
+        # Parse and verify scoreboard total row sums for Baseline and Latest
+        baseline_p, baseline_s, baseline_f = 0, 0, 0
+        latest_p, latest_s, latest_f = 0, 0, 0
+        total_row_cells = None
+
+        for line in dash_text.splitlines():
+            sline = line.strip()
+            if sline.startswith("| **`") or sline.startswith("| **其他"):
+                cells = [c.strip() for c in sline.split("|")[1:-1]]
+                if len(cells) >= 6:
+                    b_match = re.search(r"(\d+)\s*/\s*(\d+)\s*/\s*(\d+)", cells[4])
+                    if b_match:
+                        bp, bs, bf = map(int, b_match.groups())
+                        baseline_p += bp
+                        baseline_s += bs
+                        baseline_f += bf
+                    l_match = re.search(r"(\d+)\s*/\s*(\d+)\s*/\s*(\d+)", cells[5])
+                    if l_match:
+                        lp, ls, lf = map(int, l_match.groups())
+                        latest_p += lp
+                        latest_s += ls
+                        latest_f += lf
+            elif sline.startswith("| **总体合计**"):
+                total_row_cells = [c.strip() for c in sline.split("|")[1:-1]]
+
+        if total_row_cells and len(total_row_cells) >= 6:
+            tot_b_match = re.search(r"(\d+)\s*/\s*(\d+)\s*/\s*(\d+)", total_row_cells[4])
+            if tot_b_match:
+                tb_p, tb_s, tb_f = map(int, tot_b_match.groups())
+                if (tb_p, tb_s, tb_f) != (baseline_p, baseline_s, baseline_f):
+                    errors.append(
+                        f"Dashboard Baseline Total mismatch: declared [{tb_p}/{tb_s}/{tb_f}] != row sum [{baseline_p}/{baseline_s}/{baseline_f}]"
+                    )
+            tot_l_match = re.search(r"(\d+)\s*/\s*(\d+)\s*/\s*(\d+)", total_row_cells[5])
+            if tot_l_match:
+                tl_p, tl_s, tl_f = map(int, tot_l_match.groups())
+                if (tl_p, tl_s, tl_f) != (latest_p, latest_s, latest_f):
+                    errors.append(
+                        f"Dashboard Latest Total mismatch: declared [{tl_p}/{tl_s}/{tl_f}] != row sum [{latest_p}/{latest_s}/{latest_f}]"
+                    )
 
     return errors
 

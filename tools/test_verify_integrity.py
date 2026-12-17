@@ -38,7 +38,19 @@ class TestVerifyIntegrity(unittest.TestCase):
             dash.write_text(original + "\n[Broken Anchor](docs/kselftest/INDEX.md#nonexistent-anchor)\n", encoding="utf-8")
             res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 1)
-            self.assertIn("Exact anchor '#nonexistent-anchor' not found", res.stdout)
+            self.assertIn("Exact case-sensitive anchor '#nonexistent-anchor' not found", res.stdout)
+        finally:
+            dash.write_text(original, encoding="utf-8")
+
+    def test_case_sensitive_anchor_mismatch_detected(self):
+        """Verifier must detect case-sensitive anchor mismatches (e.g. #Platform-info vs #platform-info)."""
+        dash = REPO_ROOT / "KSELFTEST_DASHBOARD.md"
+        original = dash.read_text(encoding="utf-8")
+        try:
+            dash.write_text(original + "\n[Case Mismatch](#Platform-info)\n", encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Exact case-sensitive anchor '#Platform-info' not found", res.stdout)
         finally:
             dash.write_text(original, encoding="utf-8")
 
@@ -55,6 +67,20 @@ class TestVerifyIntegrity(unittest.TestCase):
             self.assertIn("Traceability error: 'write_to_hugetlbfs' not documented", res.stdout)
         finally:
             hugetlb.write_text(original, encoding="utf-8")
+
+    def test_traceability_requires_real_hyperlink(self):
+        """Verifier must require genuine markdown hyperlinks, not plain text path strings."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            # Replace [原子明细](mm/ksft-hugetlb.md) with plain code text `mm/ksft-hugetlb.md`
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "`mm/ksft-hugetlb.md`")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid Markdown hyperlink to Layer 3 file", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
 
     def test_metric_count_mismatch_detected(self):
         """Verifier must detect count mismatch between Layer 2 and Layer 3."""
@@ -80,6 +106,20 @@ class TestVerifyIntegrity(unittest.TestCase):
             res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 1)
             self.assertIn("Dashboard total mismatch", res.stdout)
+        finally:
+            dash.write_text(original, encoding="utf-8")
+
+    def test_dashboard_psf_total_mismatch_detected(self):
+        """Verifier must detect Dashboard P/S/F total row sum discrepancies."""
+        dash = REPO_ROOT / "KSELFTEST_DASHBOARD.md"
+        original = dash.read_text(encoding="utf-8")
+        try:
+            # Alter total latest counts in Dashboard total row
+            tampered = original.replace("**459 / 520 / 80**", "**999 / 999 / 999**")
+            dash.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Dashboard Latest Total mismatch", res.stdout)
         finally:
             dash.write_text(original, encoding="utf-8")
 
