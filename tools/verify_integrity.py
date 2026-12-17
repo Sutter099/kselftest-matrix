@@ -159,29 +159,55 @@ def check_three_layer_traceability() -> list[str]:
         rel_link = f"{subsystem_name}/{l3_path.name}"
 
         # Strictly extract rows belonging to a genuine GFM Markdown table under ## Tests
-        # Rules: excludes fenced code blocks (``` or ~~~), requires delimiter row (|---|), and checks column count
+        # Rules:
+        # - Strictly tracks code fences (backtick or tilde, requires matching closing character and length)
+        # - Excludes indented code blocks (4+ spaces or tabs)
+        # - Strictly validates GFM table syntax: header row, matching delimiter row (|---|), and uniform column count
         tests_table_rows = []
         in_tests = False
         in_code_block = False
+        active_fence_char = ""
+        active_fence_len = 0
         in_table = False
         header_seen = False
         delimiter_seen = False
         expected_cols = 0
 
         for line in l2_text.splitlines():
-            stripped = line.strip()
-
-            # Track fenced code blocks
-            if stripped.startswith(("```", "~~~")):
-                in_code_block = not in_code_block
-                if in_code_block:
+            # Check fenced code blocks (``` or ~~~)
+            fence_match = re.match(r"^([`~]{3,})(.*)$", line.lstrip())
+            if fence_match:
+                f_chars = fence_match.group(1)
+                f_char = f_chars[0]
+                f_len = len(f_chars)
+                if not in_code_block:
+                    in_code_block = True
+                    active_fence_char = f_char
+                    active_fence_len = f_len
                     in_table = False
                     header_seen = False
                     delimiter_seen = False
-                continue
+                    continue
+                else:
+                    rest = fence_match.group(2).strip()
+                    # Closer must use the exact same character, length >= opener, and no trailing text
+                    if f_char == active_fence_char and f_len >= active_fence_len and not rest:
+                        in_code_block = False
+                        active_fence_char = ""
+                        active_fence_len = 0
+                    continue
 
             if in_code_block:
                 continue
+
+            # Markdown indented code blocks (4 spaces or tab) cannot be tables
+            if line.startswith("    ") or line.startswith("\t"):
+                in_table = False
+                header_seen = False
+                delimiter_seen = False
+                continue
+
+            stripped = line.strip()
 
             # Check for ## Tests section heading
             if 'id="tests"' in stripped or stripped.startswith("## Tests"):
@@ -202,9 +228,15 @@ def check_three_layer_traceability() -> list[str]:
             if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
                 cells = [c.strip() for c in stripped.split("|")[1:-1]]
 
-                # Check if this is a delimiter row (e.g. |---|:---:|---|)
-                is_delimiter = all(re.match(r"^:?-+:?$", c) for c in cells) and len(cells) >= 2
-                if is_delimiter and header_seen and not delimiter_seen:
+                # Check if this is a delimiter row (must have exact expected_cols)
+                is_delimiter = (
+                    header_seen
+                    and not delimiter_seen
+                    and len(cells) == expected_cols
+                    and all(re.match(r"^:?-+:?$", c) for c in cells)
+                    and len(cells) >= 2
+                )
+                if is_delimiter:
                     delimiter_seen = True
                     in_table = True
                     continue
@@ -223,12 +255,13 @@ def check_three_layer_traceability() -> list[str]:
                 header_seen = False
                 delimiter_seen = False
 
-        # Strictly require an unquoted, clickable Markdown hyperlink [label](rel_link) inside an actual table row
-        l2_link_pattern = re.compile(rf"\[[^\]]+\]\({re.escape(rel_link)}(?:#[^)]+)?\)")
+        # Strictly require an unescaped, unquoted, clickable Markdown hyperlink [label](rel_link)
+        # 1. (?<!\\) ensures the opening bracket is not escaped (e.g. \[label](url))
+        # 2. re.sub(r"(?<!\\)(`+)(.*?)(?<!`)\1(?!`)", "", row) strips all inline code spans (single or multi-backtick)
+        l2_link_pattern = re.compile(rf"(?<!\\)\[[^\]]+\]\({re.escape(rel_link)}(?:#[^)]+)?\)")
         found_clickable_table_link = False
         for row in tests_table_rows:
-            # Strip inline code spans (`...`) so backticked links are rejected
-            row_no_code = re.sub(r"`[^`]+`", "", row)
+            row_no_code = re.sub(r"(?<!\\)(`+)(.*?)(?<!`)\1(?!`)", "", row)
             if l2_link_pattern.search(row_no_code):
                 found_clickable_table_link = True
                 break
