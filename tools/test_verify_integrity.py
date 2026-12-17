@@ -275,6 +275,52 @@ class TestVerifyIntegrity(unittest.TestCase):
         finally:
             mm_l2.write_text(original, encoding="utf-8")
 
+    def test_traceability_rejects_unmatched_backtick_split_bypass(self):
+        """Verifier must not split unmatched backtick runs into smaller openers e.g. ``prefix`[link](url)`."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "``prefix`[原子明细](mm/ksft-hugetlb.md)`")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file 'mm/ksft-hugetlb.md'", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
+    def test_traceability_accepts_escaped_backtick_link(self):
+        """Verifier must correctly accept valid links surrounded by backslash-escaped backticks e.g. \\`[link](url)\\`."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", r"\`[原子明细](mm/ksft-hugetlb.md)\`")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f"Expected 0 but got 1:\n{res.stdout}\n{res.stderr}")
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
+    def test_traceability_rejects_indented_blank_line_between_header_and_delimiter(self):
+        """Verifier must reject tables separated by an indented blank line between header and delimiter."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "mm/ksft-hugetlb.md")
+            indented_blank_bypass = (
+                "## <a id=\"tests\"></a>Tests\n\n"
+                "| H1 | H2 |\n"
+                "    \n"
+                "|---|---|\n"
+                "| [原子明细](mm/ksft-hugetlb.md) | c2 |\n"
+            )
+            tampered = tampered.replace("## <a id=\"tests\"></a>Tests", indented_blank_bypass)
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file 'mm/ksft-hugetlb.md'", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
     def test_metric_count_mismatch_detected(self):
         """Verifier must detect count mismatch between Layer 2 and Layer 3."""
         mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"

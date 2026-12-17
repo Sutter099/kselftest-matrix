@@ -97,22 +97,31 @@ def check_markdown_links() -> list[str]:
 def extract_markdown_links_from_text(text: str) -> list[str]:
     """Extract all clickable markdown link targets from text respecting escape parity and code spans."""
     # Step 1: Replace unescaped inline code spans with spaces of equal length.
-    # Replacing with spaces prevents synthetic link concatenation across code span boundaries.
+    # A backtick is escaped if preceded by an odd number of backslashes.
+    # If no matching closer is found for a backtick run, advance past the entire run so suffixes are not misparsed.
     cleaned = []
     i = 0
     n = len(text)
     while i < n:
-        if text[i] == "`":
+        bs_count = 0
+        j = i - 1
+        while j >= 0 and text[j] == "\\":
+            bs_count += 1
+            j -= 1
+        if bs_count % 2 == 0 and text[i] == "`":
             b_len = 0
             while i + b_len < n and text[i + b_len] == "`":
                 b_len += 1
-            # In CommonMark, code span closer must be the exact same number of backticks
             closer_regex = re.compile(rf"(?<!`)(`{{{b_len}}})(?!`)")
             m = closer_regex.search(text, i + b_len)
             if m:
                 span_len = m.end() - i
                 cleaned.append(" " * span_len)
                 i = m.end()
+                continue
+            else:
+                cleaned.append(text[i:i + b_len])
+                i += b_len
                 continue
         cleaned.append(text[i])
         i += 1
@@ -201,7 +210,14 @@ def extract_tests_table_links(markdown_text: str) -> list[str]:
                         active_fence_len = 0
                     continue
 
-        if in_code_block or col >= 4:
+        if in_code_block:
+            continue
+
+        if col >= 4:
+            # Indented code block or indented blank line breaks GFM table header-delimiter adjacency
+            in_table = False
+            header_seen = False
+            delimiter_seen = False
             continue
 
         stripped = line.strip()
