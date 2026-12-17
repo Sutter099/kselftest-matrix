@@ -6,7 +6,7 @@ Linux v7.4-rc1 selftests 共声明 **150 个 Collection**，分为以下类别�
 
 ---
 
-## 1. 核心重点子系统
+## <a id="core-subsystems"></a>1. 核心重点子系统
 
 | Collection | 构建状态 | 用例数 | 导航链接 | 说明 |
 |---|:---:|:---:|---|---|
@@ -20,7 +20,7 @@ Linux v7.4-rc1 selftests 共声明 **150 个 Collection**，分为以下类别�
 
 ---
 
-## 2. 专项与扩展集合
+## <a id="extended-subsystems"></a>2. 专项与扩展集合
 
 - <a id="net-ovpn"></a>**`net/ovpn`**：**BUILT** (12 个测试)。数据通道与隧道协议测试。
 - <a id="exec"></a>**`exec`**：**BUILT** (16 个测试)。ELF / binfmt / check-exec 执行测试。

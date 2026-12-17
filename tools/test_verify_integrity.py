@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Unit tests verifying that verify_integrity.py catches regressions and discrepancies."""
+from __future__ import annotations
+
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+VERIFIER = REPO_ROOT / "tools" / "verify_integrity.py"
+
+
+class TestVerifyIntegrity(unittest.TestCase):
+    def test_baseline_passes(self):
+        """Baseline repository must pass all integrity checks with exit code 0."""
+        res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"Baseline verification failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("OVERALL RESULT: PASSED", res.stdout)
+
+    def test_broken_link_detected(self):
+        """Verifier must detect broken relative links."""
+        dash = REPO_ROOT / "KSELFTEST_DASHBOARD.md"
+        original = dash.read_text(encoding="utf-8")
+        try:
+            dash.write_text(original + "\n[Broken Link](docs/kselftest/nonexistent_file.md)\n", encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Broken link target", res.stdout)
+        finally:
+            dash.write_text(original, encoding="utf-8")
+
+    def test_broken_anchor_detected(self):
+        """Verifier must detect broken anchors with exact matching."""
+        dash = REPO_ROOT / "KSELFTEST_DASHBOARD.md"
+        original = dash.read_text(encoding="utf-8")
+        try:
+            dash.write_text(original + "\n[Broken Anchor](docs/kselftest/INDEX.md#nonexistent-anchor)\n", encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Exact anchor '#nonexistent-anchor' not found", res.stdout)
+        finally:
+            dash.write_text(original, encoding="utf-8")
+
+    def test_traceability_missing_case_detected(self):
+        """Verifier must detect if a Makefile-enabled case is omitted from a layer."""
+        hugetlb = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm" / "ksft-hugetlb.md"
+        original = hugetlb.read_text(encoding="utf-8")
+        try:
+            # Remove write_to_hugetlbfs from Layer 3
+            tampered = original.replace("write_to_hugetlbfs", "redacted_binary")
+            hugetlb.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Traceability error: 'write_to_hugetlbfs' not documented", res.stdout)
+        finally:
+            hugetlb.write_text(original, encoding="utf-8")
+
+    def test_metric_count_mismatch_detected(self):
+        """Verifier must detect count mismatch between Layer 2 and Layer 3."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            # Tamper with hugetlb count in Layer 2
+            tampered = original.replace("**9 / 1 / 0**", "**8 / 1 / 0**")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Count mismatch between Layer 2", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
+    def test_dashboard_total_mismatch_detected(self):
+        """Verifier must detect total installed testcount math discrepancies."""
+        dash = REPO_ROOT / "KSELFTEST_DASHBOARD.md"
+        original = dash.read_text(encoding="utf-8")
+        try:
+            tampered = original.replace("**1,129 个**", "**1,200 个**")
+            dash.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Dashboard total mismatch", res.stdout)
+        finally:
+            dash.write_text(original, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    unittest.main()

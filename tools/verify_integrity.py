@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
 """Automated consistency and integrity verification for kselftest multi-layer knowledge base.
 
-Checks:
-1. Relative Markdown link and anchor resolution across all documents.
-2. Three-layer testcase traceability (Dashboard Layer 1 -> Subsystem Layer 2 -> Atomic Case Layer 3).
-3. Data and metric consistency (P/S/F counts between Layer 2 tables and Layer 3 atomic cases).
-4. Validation that newly enabled testcases (e.g. via Makefile fixes) appear across all three layers.
+Performs:
+1. Exact Markdown link and anchor verification:
+   Every relative link must resolve to a valid file. Every `#anchor` must match an
+   explicit `<a id="...">` tag or an exact CommonMark heading slug. Substring matching
+   is strictly prohibited.
+2. Dynamic three-layer case traceability:
+   Every Layer 3 file must be linked from its parent Layer 2 subsystem page.
+   Every Layer 2 subsystem page must be linked from Layer 1 Dashboard.
+   Cases enabled by Makefile fixes (write_to_hugetlbfs, va_high_addr_switch) must be
+   verifiably documented and linked across all three layers.
+3. Dynamic metric consistency:
+   Table rows in Layer 2 linking to Layer 3 must have P/S/F counts that strictly match
+   the atomic P/S/F counts declared in Layer 3.
+   Dashboard totals must strictly match the sum of collection test counts.
 """
 from __future__ import annotations
 
@@ -19,19 +28,47 @@ DOCS_DIR = REPO_ROOT / "docs" / "kselftest"
 SUBSYSTEMS_DIR = DOCS_DIR / "subsystems"
 
 
+def slugify(text: str) -> str:
+    """GitHub / CommonMark heading slug generator."""
+    # Strip inline HTML like <a id="..."></a>
+    clean = re.sub(r"<[^>]+>", "", text)
+    # Lowercase
+    clean = clean.strip().lower()
+    # Remove punctuation characters except hyphens and spaces
+    clean = re.sub(r"[^\w\s\-]", "", clean)
+    # Replace whitespace with single hyphens
+    slug = re.sub(r"\s+", "-", clean)
+    return slug
+
+
+def extract_anchors_from_content(content: str) -> set[str]:
+    """Collect all valid anchor IDs in a markdown document (explicit and heading slugs)."""
+    anchors = set()
+    # 1. Explicit <a id="..."> and <a name="..."> tags
+    for match in re.finditer(r'<a\s+(?:id|name)=["\']([^"\']+)["\']', content, re.I):
+        anchors.add(match.group(1).lower())
+
+    # 2. Heading slugs
+    for line in content.splitlines():
+        h_match = re.match(r"^#{1,6}\s+(.+)$", line.strip())
+        if h_match:
+            heading_text = h_match.group(1)
+            # Strip markdown links inside heading e.g. [foo](bar) -> foo
+            heading_text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading_text)
+            anchors.add(slugify(heading_text))
+    return anchors
+
+
 def check_markdown_links() -> list[str]:
-    """Verify that all relative markdown links and anchors resolve cleanly."""
+    """Verify that all relative markdown links and anchors resolve cleanly with exact matching."""
     errors = []
     md_files = list(REPO_ROOT.rglob("*.md"))
     link_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
-    heading_pattern = re.compile(r"^#+\s+(.+)$", re.MULTILINE)
-    anchor_tag_pattern = re.compile(r'<a\s+(?:id|name)=["\']([^"\']+)["\']', re.IGNORECASE)
 
     for md_file in md_files:
         content = md_file.read_text(encoding="utf-8")
         for match in link_pattern.finditer(content):
             url = match.group(2).strip()
-            # Ignore external URLs and mailto
             if url.startswith(("http://", "https://", "mailto:")):
                 continue
 
@@ -52,122 +89,165 @@ def check_markdown_links() -> list[str]:
 
             if anchor:
                 target_content = target_file.read_text(encoding="utf-8")
-                # Normalize anchor
-                norm_anchor = anchor.lower().replace(" ", "-").replace(".", "").replace("/", "")
-                # Find all headings and <a id="..."> tags
-                headings = heading_pattern.findall(target_content)
-                norm_headings = [
-                    re.sub(r"[^\w\- ]", "", h).strip().lower().replace(" ", "-") for h in headings
-                ]
-                explicit_anchors = [a.lower() for a in anchor_tag_pattern.findall(target_content)]
+                valid_anchors = extract_anchors_from_content(target_content)
+                norm_anchor = anchor.lower()
 
-                matched = (
-                    anchor.lower() in explicit_anchors
-                    or norm_anchor in norm_headings
-                    or any(norm_anchor in h for h in norm_headings)
-                    or any(h in norm_anchor for h in norm_headings)
-                )
-                if not matched:
+                if norm_anchor not in valid_anchors:
                     errors.append(
-                        f"[{md_file.relative_to(REPO_ROOT)}] Anchor '#{anchor}' not found in {target_file.relative_to(REPO_ROOT)}"
+                        f"[{md_file.relative_to(REPO_ROOT)}] Exact anchor '#{anchor}' not found in {target_file.relative_to(REPO_ROOT)}"
                     )
 
     return errors
 
 
 def check_three_layer_traceability() -> list[str]:
-    """Ensure that cases enabled or defined in Layer 3 are visible in Layer 2 and Layer 1."""
+    """Verify three-layer drilldown traceability from Dashboard down to atomic testcases."""
     errors = []
     if not DASHBOARD.exists():
         return [f"Dashboard file {DASHBOARD} does not exist"]
 
     dashboard_text = DASHBOARD.read_text(encoding="utf-8")
 
-    # Specifically check cases enabled by Makefile modifications as requested:
-    # write_to_hugetlbfs and va_high_addr_switch
+    # 1. Makefile-enabled testcase cross-layer traceability
     enabled_cases = [
         {
-            "name": "write_to_hugetlbfs",
-            "layer1_hint": "write_to_hugetlbfs",
+            "case_name": "write_to_hugetlbfs",
+            "layer1_pattern": r"write_to_hugetlbfs",
             "layer2_file": SUBSYSTEMS_DIR / "mm.md",
             "layer3_file": SUBSYSTEMS_DIR / "mm" / "ksft-hugetlb.md",
         },
         {
-            "name": "va_high_addr_switch",
-            "layer1_hint": "va_high_addr_switch",
+            "case_name": "va_high_addr_switch",
+            "layer1_pattern": r"va_high_addr_switch",
             "layer2_file": SUBSYSTEMS_DIR / "mm.md",
             "layer3_file": SUBSYSTEMS_DIR / "mm" / "ksft-hugevm.md",
         },
     ]
 
     for item in enabled_cases:
-        case_name = item["name"]
+        name = item["case_name"]
         # Check Layer 1
-        if item["layer1_hint"] not in dashboard_text:
-            errors.append(f"Traceability check failed: '{case_name}' is missing from Layer 1 Dashboard ({DASHBOARD.name})")
+        if not re.search(item["layer1_pattern"], dashboard_text):
+            errors.append(f"Traceability error: '{name}' not documented in Layer 1 Dashboard ({DASHBOARD.name})")
 
         # Check Layer 2
         l2_file = item["layer2_file"]
         if not l2_file.exists():
-            errors.append(f"Traceability check failed: Layer 2 file {l2_file} does not exist")
-        elif case_name not in l2_file.read_text(encoding="utf-8"):
-            errors.append(f"Traceability check failed: '{case_name}' is missing from Layer 2 Subsystem ({l2_file.name})")
+            errors.append(f"Traceability error: Layer 2 file {l2_file} does not exist")
+        else:
+            l2_text = l2_file.read_text(encoding="utf-8")
+            if name not in l2_text:
+                errors.append(f"Traceability error: '{name}' not documented in Layer 2 Subsystem ({l2_file.name})")
 
         # Check Layer 3
         l3_file = item["layer3_file"]
         if not l3_file.exists():
-            errors.append(f"Traceability check failed: Layer 3 file {l3_file} does not exist")
-        elif case_name not in l3_file.read_text(encoding="utf-8"):
-            errors.append(f"Traceability check failed: '{case_name}' is missing from Layer 3 Atomic Detail ({l3_file.name})")
+            errors.append(f"Traceability error: Layer 3 file {l3_file} does not exist")
+        else:
+            l3_text = l3_file.read_text(encoding="utf-8")
+            if name not in l3_text:
+                errors.append(f"Traceability error: '{name}' not documented in Layer 3 Atomic Detail ({l3_file.name})")
 
-    # Verify that every Layer 3 markdown file is linked in its parent Layer 2 file
-    for l3_md in SUBSYSTEMS_DIR.glob("*/*.md"):
-        subsystem_name = l3_md.parent.name
+    # 2. Check every Layer 3 markdown is linked from Layer 2, and Layer 2 from Layer 1
+    for l3_path in sorted(SUBSYSTEMS_DIR.glob("*/*.md")):
+        subsystem_name = l3_path.parent.name
         parent_l2 = SUBSYSTEMS_DIR / f"{subsystem_name}.md"
         if not parent_l2.exists():
-            errors.append(f"Layer 2 parent {parent_l2} missing for Layer 3 file {l3_md}")
+            errors.append(f"Layer 2 file {parent_l2.name} missing for Layer 3 file {l3_path.name}")
             continue
-        rel_link = f"{subsystem_name}/{l3_md.name}"
-        if rel_link not in parent_l2.read_text(encoding="utf-8"):
-            errors.append(f"Layer 2 file {parent_l2.name} does not link to Layer 3 file '{rel_link}'")
+
+        l2_text = parent_l2.read_text(encoding="utf-8")
+        rel_link = f"{subsystem_name}/{l3_path.name}"
+        if rel_link not in l2_text:
+            errors.append(f"Layer 2 file {parent_l2.name} does not contain link to Layer 3 file '{rel_link}'")
+
+        # Check Layer 1 links to Layer 2
+        l1_link = f"docs/kselftest/subsystems/{subsystem_name}.md"
+        if l1_link not in dashboard_text:
+            errors.append(f"Layer 1 Dashboard does not link to Layer 2 file '{l1_link}'")
 
     return errors
 
 
 def check_metric_consistency() -> list[str]:
-    """Verify that P/S/F counts in Layer 2 match the atomic count sum in Layer 3."""
+    """Parse Layer 2 tables and Layer 3 summaries dynamically and ensure P/S/F counts match."""
     errors = []
 
-    # Map of Layer 2 entries to Layer 3 files with expected atomic P/S/F
-    atomic_specs = [
-        {"l2_file": SUBSYSTEMS_DIR / "mm.md", "script": "ksft_compaction.sh", "l3_file": SUBSYSTEMS_DIR / "mm" / "ksft-compaction.md", "p": 1, "s": 1, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "mm.md", "script": "ksft_cow.sh", "l3_file": SUBSYSTEMS_DIR / "mm" / "ksft-cow.md", "p": 435, "s": 216, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "mm.md", "script": "ksft_gup_test.sh", "l3_file": SUBSYSTEMS_DIR / "mm" / "ksft-gup-test.md", "p": 92, "s": 0, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "mm.md", "script": "ksft_hugetlb.sh", "l3_file": SUBSYSTEMS_DIR / "mm" / "ksft-hugetlb.md", "p": 9, "s": 1, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "mm.md", "script": "ksft_hugevm.sh", "l3_file": SUBSYSTEMS_DIR / "mm" / "ksft-hugevm.md", "p": 1, "s": 0, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "mm.md", "script": "ksft_madv_populate.sh", "l3_file": SUBSYSTEMS_DIR / "mm" / "ksft-madv-populate.md", "p": 15, "s": 0, "f": 1},
-        {"l2_file": SUBSYSTEMS_DIR / "net.md", "script": "sk_so_peek_off", "l3_file": SUBSYSTEMS_DIR / "net" / "sk-so-peek-off.md", "p": 1, "s": 0, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "pstore.md", "script": "pstore_tests", "l3_file": SUBSYSTEMS_DIR / "pstore" / "pstore-tests.md", "p": 0, "s": 1, "f": 0},
-        {"l2_file": SUBSYSTEMS_DIR / "vDSO.md", "script": "vdso_test_getrandom", "l3_file": SUBSYSTEMS_DIR / "vDSO" / "vdso-test-getrandom.md", "p": 1, "s": 0, "f": 0},
-    ]
+    # 1. Parse Layer 2 tables for rows linking to Layer 3 files
+    for l2_file in sorted(SUBSYSTEMS_DIR.glob("*.md")):
+        l2_text = l2_file.read_text(encoding="utf-8")
+        lines = l2_text.splitlines()
 
-    for spec in atomic_specs:
-        l2_text = spec["l2_file"].read_text(encoding="utf-8")
-        l3_text = spec["l3_file"].read_text(encoding="utf-8")
-        expected_str = f"{spec['p']} / {spec['s']} / {spec['f']}"
+        in_tests_section = False
+        for line in lines:
+            stripped = line.strip()
+            if 'id="tests"' in stripped or stripped.startswith("## Tests"):
+                in_tests_section = True
+                continue
+            elif in_tests_section and stripped.startswith("## "):
+                in_tests_section = False
+                continue
 
-        # Verify that Layer 2 table contains the script and the exact count string
-        if spec["script"] not in l2_text:
-            errors.append(f"[{spec['l2_file'].name}] Missing script entry for '{spec['script']}'")
-        elif expected_str not in l2_text:
-            errors.append(f"[{spec['l2_file'].name}] Count mismatch for '{spec['script']}': expected '{expected_str}'")
+            if not in_tests_section or not stripped.startswith("|") or "原子下钻明细" in stripped or "---" in stripped:
+                continue
 
-        # Verify that Layer 3 file states the exact counts
-        p_match = f"{spec['p']} PASS" in l3_text or f"P={spec['p']}" in l3_text or f"pass:{spec['p']}" in l3_text
-        s_match = f"{spec['s']} SKIP" in l3_text or f"S={spec['s']}" in l3_text or f"skip:{spec['s']}" in l3_text
-        f_match = f"{spec['f']} FAIL" in l3_text or f"F={spec['f']}" in l3_text or f"fail:{spec['f']}" in l3_text
-        if not (p_match and s_match and f_match):
-            errors.append(f"[{spec['l3_file'].name}] Summary counts do not match declared spec ({expected_str})")
+            cells = [c.strip() for c in line.split("|")[1:-1]]
+            if len(cells) < 5:
+                continue
+
+            # Check if last cell has link to Layer 3 file
+            link_match = re.search(r"\[([^\]]+)\]\(([^)]+\.md)\)", cells[-1])
+            if not link_match:
+                continue
+
+            l3_rel = link_match.group(2)
+            l3_file = (l2_file.parent / l3_rel).resolve()
+            if not l3_file.exists():
+                errors.append(f"[{l2_file.name}] Linked Layer 3 file does not exist: {l3_rel}")
+                continue
+
+            # Extract P/S/F from Layer 2 row: e.g. "**9 / 1 / 0**" or "1 / 0 / 0"
+            row_psf_match = re.search(r"(\d+)\s*/\s*(\d+)\s*/\s*(\d+)", line)
+            if not row_psf_match:
+                continue
+
+            l2_p, l2_s, l2_f = map(int, row_psf_match.groups())
+
+            # Parse Layer 3 atomic summary
+            l3_text = l3_file.read_text(encoding="utf-8")
+            l3_psf_match = re.search(r"(\d+)\s+PASS\s*/\s*(\d+)\s+SKIP\s*/\s*(\d+)\s+FAIL", l3_text)
+            if not l3_psf_match:
+                errors.append(f"[{l3_file.name}] Could not find 'X PASS / Y SKIP / Z FAIL' summary pattern")
+                continue
+
+            l3_p, l3_s, l3_f = map(int, l3_psf_match.groups())
+
+            if (l2_p, l2_s, l2_f) != (l3_p, l3_s, l3_f):
+                errors.append(
+                    f"Count mismatch between Layer 2 ({l2_file.name}) [{l2_p}/{l2_s}/{l2_f}] "
+                    f"and Layer 3 ({l3_file.name}) [{l3_p}/{l3_s}/{l3_f}]"
+                )
+
+    # 2. Check Dashboard total installed tests math
+    if DASHBOARD.exists():
+        dash_text = DASHBOARD.read_text(encoding="utf-8")
+        # Extract total installed tests count from text and scoreboard
+        total_match = re.search(r"安装测试用例数\*{0,2}\s*\|\s*\*{0,2}([0-9,]+)\s*个", dash_text)
+        if total_match:
+            declared_total = int(total_match.group(1).replace(",", ""))
+            # Sum up counts from scoreboard table
+            scoreboard_counts = []
+            for line in dash_text.splitlines():
+                if line.strip().startswith("| **`") or line.strip().startswith("| **其他"):
+                    cells = [c.strip() for c in line.split("|")[1:-1]]
+                    if len(cells) >= 4 and cells[3].isdigit():
+                        scoreboard_counts.append(int(cells[3]))
+
+            table_sum = sum(scoreboard_counts)
+            if declared_total != table_sum:
+                errors.append(
+                    f"Dashboard total mismatch: header declares {declared_total}, scoreboard table sums to {table_sum}"
+                )
 
     return errors
 
@@ -179,14 +259,14 @@ def main() -> int:
     print("=================================================================")
 
     # Step 1: Link Resolution
-    print("\n[1/3] Checking Markdown relative links and anchors...")
+    print("\n[1/3] Checking exact Markdown relative links and anchors...")
     link_errors = check_markdown_links()
     if link_errors:
         print(f"  FAILED: Found {len(link_errors)} link / anchor issues:")
         for e in link_errors:
             print(f"    - {e}")
     else:
-        print("  OK: All relative links and anchors resolved cleanly.")
+        print("  OK: All relative links and anchors resolved cleanly with exact matching.")
 
     # Step 2: Three-layer Traceability
     print("\n[2/3] Checking 3-layer testcase traceability (Dashboard -> Subsystem -> Atomic)...")
@@ -206,7 +286,7 @@ def main() -> int:
         for e in metric_errors:
             print(f"    - {e}")
     else:
-        print("  OK: All atomic P/S/F counts match across subsystem and testcase levels.")
+        print("  OK: All atomic P/S/F counts match dynamically across subsystem and testcase levels.")
 
     print("\n-----------------------------------------------------------------")
     all_errors = link_errors + trace_errors + metric_errors

@@ -4,7 +4,7 @@
 
 ## Summary
 - **驱动程序**：`khugepaged`、`transhuge-stress`、`split_huge_page_test` 等
-- **外层状态**：PASS (HIDDEN_SKIP)
+- **外层状态**：PASS (PARTIAL_SKIP)
 - **原子统计**：190 PASS / 52 SKIP / 0 FAIL (总计 242 项断言)
 
 ## 说明

@@ -7,26 +7,27 @@
 
 ---
 
-## Summary (子系统概要)
+## <a id="summary"></a>Summary (子系统概要)
 
 | 属性 | 统计值 |
 |---|---|
 | **所属 Collection** | `mm` (Memory Management) |
 | **测试脚本总数** | 30 个顶层驱动脚本 (`TEST_PROGS`) |
 | **底层编译二进制数** | 40+ 个底层 C 目标程序 (`TEST_GEN_FILES`) |
-| **外层综合统计** | **21 PASS / 7 SKIP / 2 FAIL** (最新验证轮次已消除全量 FAIL) |
+| **all-002 基准外层统计** | **20 PASS / 7 SKIP / 3 FAIL** (总计 30 项) |
+| **最新验证轮次外层统计** | **22 PASS / 7 SKIP / 1 FAIL** (通过 Makefile 修复使能使 hugetlb 与 hugevm 转为 PASS) |
 | **关键使能特性** | 通过修复 Makefile 架构匹配宏，成功使能并安装 `write_to_hugetlbfs` 和 `va_high_addr_switch` |
 
 ---
 
-## Tests (全量测试入口清单)
+## <a id="tests"></a>Tests (全量测试入口清单)
 
-> **对账说明**：外层显示 PASS 的测试如果内部全跳过，明确标记为 **HIDDEN_SKIP**；点击「原子明细」可查看每个断言的独立证据。
+> **对账说明**：外层显示 PASS 的测试如果内部全跳过，明确标记为 **HIDDEN_SKIP**；若部分跳过则标为 **PARTIAL_SKIP**。点击「原子明细」可查看每个断言的独立证据。
 
 | 测试脚本入口 | 真实判定 | 外层状态 | 内部原子统计<br>`(PASS / SKIP / FAIL)` | 覆盖与运行特征说明 | 原子下钻明细 |
 |---|:---:|:---:|:---:|---|:---:|
 | **`ksft_compaction.sh`** | **TRUE_PASS** | PASS | **1 / 1 / 0** | 连续申请 444 个大页验证碎片整理通过；`on-fault-limit` 需普通用户故跳过 | [原子明细](mm/ksft-compaction.md) |
-| **`ksft_cow.sh`** | **HIDDEN_SKIP** | PASS | **435 / 216 / 0** | 基础 COW 全通（435项），但 216 项涉及 Swap 的被跳过；QEMU 需挂载虚拟交换分区 | [原子明细](mm/ksft-cow.md) |
+| **`ksft_cow.sh`** | **PARTIAL_SKIP** | PASS | **435 / 216 / 0** | 基础 COW 全通（435项），但 216 项涉及 Swap 的被跳过；QEMU 需挂载虚拟交换分区 | [原子明细](mm/ksft-cow.md) |
 | **`ksft_gup_test.sh`** | **TRUE_PASS** | PASS | **92 / 0 / 0** | GUP 快速固定 (60项) 与长期固定 (32项) 全部通过 | [原子明细](mm/ksft-gup-test.md) |
 | **`ksft_hmm.sh`** | **TRUE_SKIP** | SKIP | **0 / 1 / 0** | 无外置物理异构显卡/加速卡，按用例设计合规跳过 | — |
 | **`ksft_hugetlb.sh`** | **TRUE_PASS**<br>*(已使能修复)* | **PASS** | **9 / 1 / 0** | 大页测试全通；此前因漏编 `write_to_hugetlbfs` 导致第 10 项 exit 127，Makefile 补齐后转全通 | [原子明细](mm/ksft-hugetlb.md) |
@@ -51,22 +52,22 @@
 | **`ksft_process_mrelease.sh`** | **TRUE_PASS** | PASS | **1 / 0 / 0** | 进程退出异步快速释放全通 | — |
 | **`ksft_rmap.sh`** | **HIDDEN_SKIP** | PASS | **0 / 5 / 0** | **纯跳过**：无第二 NUMA 节点，rmap 遍历全部跳过 | [原子明细](mm/ksft-rmap.md) |
 | **`ksft_soft_dirty.sh`** | **TRUE_SKIP** | SKIP | **0 / 1 / 0** | 未开启 `CONFIG_MEM_SOFT_DIRTY`，合规跳过 | — |
-| **`ksft_thp.sh`** | **HIDDEN_SKIP** | PASS | **190 / 52 / 0** | 核心折叠与拆分全通 (190项)，52 项 Pagecache 拆分跳过 | [原子明细](mm/ksft-thp.md) |
+| **`ksft_thp.sh`** | **PARTIAL_SKIP** | PASS | **190 / 52 / 0** | 核心折叠与拆分全通 (190项)，52 项 Pagecache 拆分跳过 | [原子明细](mm/ksft-thp.md) |
 | **`ksft_userfaultfd.sh`** | **TRUE_PASS** | PASS | **34 / 85 / 0** | 匿名页、大页缺页注入全通 (34项)，写保护部分跳过 (85项) | [原子明细](mm/ksft-userfaultfd.md) |
 | **`ksft_vma_merge.sh`** | **TRUE_PASS** | PASS | **27 / 0 / 0** | 枚举 27 种相邻 VMA 区间自动合并全通 | — |
 | **`ksft_vmalloc.sh`** | **TRUE_SKIP** | SKIP | **0 / 1 / 0** | 依赖 `test_vmalloc.ko` 动态压测模块，无模块时跳过 | — |
 
 ---
 
-## Improvements (mm 专属改进履历)
+## <a id="improvements"></a>Improvements (mm 专属改进履历)
 
 | 改进编号 | 影响用例 | 根因分类 | 修复与使能操作 | 收益数据变化 | 三层对应关系 |
 |:---:|---|---|---|:---:|---|
-| **`IMP-MM-001`** | `ksft_hugetlb.sh`<br>`ksft_hugevm.sh` | `[MAKEFILE]` | `mm/Makefile` 补齐 `riscv` 架构过滤宏，使能并编译出 `write_to_hugetlbfs` 和 `va_high_addr_switch` | `8/1/1` $	o$ **`9/1/0`**<br>(exit 127 消除，转为全通) | [Layer 1 大盘](../../../KSELFTEST_DASHBOARD.md#3-核心改进一览) $	o$ [Layer 2 本页](#tests) $	o$ [Layer 3 hugetlb](mm/ksft-hugetlb.md) & [hugevm](mm/ksft-hugevm.md) |
+| **`IMP-MM-001`** | `ksft_hugetlb.sh`<br>`ksft_hugevm.sh` | `[MAKEFILE]` | `mm/Makefile` 补齐 `riscv` 架构过滤宏，使能并编译出 `write_to_hugetlbfs` 和 `va_high_addr_switch` | `8/1/1` $\to$ **`9/1/0`**<br>(exit 127 消除，转为全通) | [Layer 1 大盘](../../../KSELFTEST_DASHBOARD.md#core-improvements) $\to$ [Layer 2 本页](#tests) $\to$ [Layer 3 hugetlb](mm/ksft-hugetlb.md) & [hugevm](mm/ksft-hugevm.md) |
 
 ---
 
-## Backlog (mm 待排查/待解锁问题看板)
+## <a id="backlog"></a>Backlog (mm 待排查/待解锁问题看板)
 
 | 问题编号 | 优先级 | 影响用例 | 现场表现 | 根因与解锁手段 | 下钻分析 |
 |:---:|:---:|---|---|---|:---:|
