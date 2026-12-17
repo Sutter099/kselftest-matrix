@@ -99,6 +99,179 @@ def check_markdown_links() -> list[str]:
     return errors
 
 
+def extract_markdown_links_from_text(text: str) -> list[str]:
+    """Extract all clickable markdown link targets from text respecting escape parity and code spans."""
+    # Step 1: Strip unescaped inline code spans (single, double, or multi-backtick)
+    # A backtick is escaped if and only if preceded by an odd number of backslashes.
+    cleaned = []
+    i = 0
+    n = len(text)
+    while i < n:
+        bs_count = 0
+        j = i - 1
+        while j >= 0 and text[j] == "\\":
+            bs_count += 1
+            j -= 1
+        if bs_count % 2 == 0 and text[i] == "`":
+            # Start of code span: measure backtick run length
+            b_len = 0
+            while i + b_len < n and text[i + b_len] == "`":
+                b_len += 1
+            closer = "`" * b_len
+            end_idx = text.find(closer, i + b_len)
+            if end_idx != -1:
+                i = end_idx + b_len
+                continue
+        cleaned.append(text[i])
+        i += 1
+    no_code = "".join(cleaned)
+
+    # Step 2: Scan no_code for unescaped [label](target)
+    links = []
+    i = 0
+    m = len(no_code)
+    while i < m:
+        bs_count = 0
+        j = i - 1
+        while j >= 0 and no_code[j] == "\\":
+            bs_count += 1
+            j -= 1
+        if bs_count % 2 == 0 and no_code[i] == "[":
+            # Scan for unescaped closing ']'
+            k = i + 1
+            label_end = -1
+            while k < m:
+                bs_k = 0
+                p = k - 1
+                while p >= 0 and no_code[p] == "\\":
+                    bs_k += 1
+                    p -= 1
+                if bs_k % 2 == 0 and no_code[k] == "]":
+                    label_end = k
+                    break
+                k += 1
+            if label_end != -1 and label_end + 1 < m and no_code[label_end + 1] == "(":
+                target_start = label_end + 2
+                target_end = no_code.find(")", target_start)
+                if target_end != -1:
+                    target = no_code[target_start:target_end].strip()
+                    links.append(target)
+                    i = target_end + 1
+                    continue
+        i += 1
+    return links
+
+
+def extract_tests_table_links(markdown_text: str) -> list[str]:
+    """Extract links belonging strictly to a genuine GFM Markdown table under ## Tests."""
+    in_tests = False
+    in_code_block = False
+    active_fence_char = ""
+    active_fence_len = 0
+    in_table = False
+    header_seen = False
+    delimiter_seen = False
+    expected_cols = 0
+    table_links = []
+
+    for line in markdown_text.splitlines():
+        # Check fenced code block opener / closer (``` or ~~~)
+        fence_match = re.match(r"^(`{3,}|~{3,})(.*)$", line.lstrip())
+        if fence_match:
+            f_str = fence_match.group(1)
+            f_char = f_str[0]
+            f_len = len(f_str)
+            rest = fence_match.group(2).strip()
+            if not in_code_block:
+                in_code_block = True
+                active_fence_char = f_char
+                active_fence_len = f_len
+                in_table = False
+                header_seen = False
+                delimiter_seen = False
+                continue
+            else:
+                if f_char == active_fence_char and f_len >= active_fence_len and not rest:
+                    in_code_block = False
+                    active_fence_char = ""
+                    active_fence_len = 0
+                continue
+
+        if in_code_block:
+            continue
+
+        # CommonMark tab stop indentation (4 columns of spaces/tabs = indented code block)
+        col = 0
+        is_indented = False
+        for ch in line:
+            if ch == " ":
+                col += 1
+            elif ch == "\t":
+                col += 4 - (col % 4)
+            else:
+                break
+            if col >= 4:
+                is_indented = True
+                break
+        if is_indented:
+            in_table = False
+            header_seen = False
+            delimiter_seen = False
+            continue
+
+        stripped = line.strip()
+
+        # Check for ## Tests section heading
+        if 'id="tests"' in stripped or stripped.startswith("## Tests"):
+            in_tests = True
+            in_table = False
+            header_seen = False
+            delimiter_seen = False
+            continue
+        elif in_tests and stripped.startswith("## "):
+            in_tests = False
+            in_table = False
+            break
+
+        if not in_tests:
+            continue
+
+        if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
+            cells = [c.strip() for c in stripped.split("|")[1:-1]]
+
+            if not header_seen:
+                header_seen = True
+                expected_cols = len(cells)
+                continue
+            elif not delimiter_seen:
+                # GFM requirement: delimiter row MUST immediately follow the header row!
+                is_delimiter = (
+                    len(cells) == expected_cols
+                    and all(re.match(r"^:?-+:?$", c) for c in cells)
+                    and len(cells) >= 2
+                )
+                if is_delimiter:
+                    delimiter_seen = True
+                    in_table = True
+                    continue
+                else:
+                    header_seen = False
+                    in_table = False
+                    continue
+
+            if in_table and delimiter_seen:
+                if len(cells) == expected_cols:
+                    links = extract_markdown_links_from_text(stripped)
+                    table_links.extend(links)
+                continue
+        else:
+            in_table = False
+            header_seen = False
+            delimiter_seen = False
+
+    return table_links
+
+
 def check_three_layer_traceability() -> list[str]:
     """Verify three-layer drilldown traceability from Dashboard down to atomic testcases."""
     errors = []
@@ -158,116 +331,16 @@ def check_three_layer_traceability() -> list[str]:
         l2_text = parent_l2.read_text(encoding="utf-8")
         rel_link = f"{subsystem_name}/{l3_path.name}"
 
-        # Strictly extract rows belonging to a genuine GFM Markdown table under ## Tests
-        # Rules:
-        # - Strictly tracks code fences (backtick or tilde, requires matching closing character and length)
-        # - Excludes indented code blocks (4+ spaces or tabs)
-        # - Strictly validates GFM table syntax: header row, matching delimiter row (|---|), and uniform column count
-        tests_table_rows = []
-        in_tests = False
-        in_code_block = False
-        active_fence_char = ""
-        active_fence_len = 0
-        in_table = False
-        header_seen = False
-        delimiter_seen = False
-        expected_cols = 0
-
-        for line in l2_text.splitlines():
-            # Check fenced code blocks (``` or ~~~)
-            fence_match = re.match(r"^([`~]{3,})(.*)$", line.lstrip())
-            if fence_match:
-                f_chars = fence_match.group(1)
-                f_char = f_chars[0]
-                f_len = len(f_chars)
-                if not in_code_block:
-                    in_code_block = True
-                    active_fence_char = f_char
-                    active_fence_len = f_len
-                    in_table = False
-                    header_seen = False
-                    delimiter_seen = False
-                    continue
-                else:
-                    rest = fence_match.group(2).strip()
-                    # Closer must use the exact same character, length >= opener, and no trailing text
-                    if f_char == active_fence_char and f_len >= active_fence_len and not rest:
-                        in_code_block = False
-                        active_fence_char = ""
-                        active_fence_len = 0
-                    continue
-
-            if in_code_block:
-                continue
-
-            # Markdown indented code blocks (4 spaces or tab) cannot be tables
-            if line.startswith("    ") or line.startswith("\t"):
-                in_table = False
-                header_seen = False
-                delimiter_seen = False
-                continue
-
-            stripped = line.strip()
-
-            # Check for ## Tests section heading
-            if 'id="tests"' in stripped or stripped.startswith("## Tests"):
-                in_tests = True
-                in_table = False
-                header_seen = False
-                delimiter_seen = False
-                continue
-            elif in_tests and stripped.startswith("## "):
-                in_tests = False
-                in_table = False
-                break
-
-            if not in_tests:
-                continue
-
-            # Check for valid table row syntax
-            if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
-                cells = [c.strip() for c in stripped.split("|")[1:-1]]
-
-                # Check if this is a delimiter row (must have exact expected_cols)
-                is_delimiter = (
-                    header_seen
-                    and not delimiter_seen
-                    and len(cells) == expected_cols
-                    and all(re.match(r"^:?-+:?$", c) for c in cells)
-                    and len(cells) >= 2
-                )
-                if is_delimiter:
-                    delimiter_seen = True
-                    in_table = True
-                    continue
-
-                if not header_seen:
-                    header_seen = True
-                    expected_cols = len(cells)
-                    continue
-
-                if in_table and delimiter_seen:
-                    if len(cells) == expected_cols:
-                        tests_table_rows.append(stripped)
-                    continue
-            else:
-                in_table = False
-                header_seen = False
-                delimiter_seen = False
-
-        # Strictly require an unescaped, unquoted, clickable Markdown hyperlink [label](rel_link)
-        # 1. (?<!\\) ensures the opening bracket is not escaped (e.g. \[label](url))
-        # 2. re.sub(r"(?<!\\)(`+)(.*?)(?<!`)\1(?!`)", "", row) strips all inline code spans (single or multi-backtick)
-        l2_link_pattern = re.compile(rf"(?<!\\)\[[^\]]+\]\({re.escape(rel_link)}(?:#[^)]+)?\)")
-        found_clickable_table_link = False
-        for row in tests_table_rows:
-            row_no_code = re.sub(r"(?<!\\)(`+)(.*?)(?<!`)\1(?!`)", "", row)
-            if l2_link_pattern.search(row_no_code):
-                found_clickable_table_link = True
-                break
-
-        if not found_clickable_table_link:
-            errors.append(f"Layer 2 file {parent_l2.name} Tests table does not contain valid clickable Markdown hyperlink to Layer 3 file '{rel_link}'")
+        # Strictly verify that Layer 2 Tests table contains an authentic clickable Markdown hyperlink
+        actual_table_links = extract_tests_table_links(l2_text)
+        # Check if rel_link (or rel_link#anchor) is present in the table's clickable links
+        has_clickable_link = any(
+            link == rel_link or link.startswith(f"{rel_link}#") for link in actual_table_links
+        )
+        if not has_clickable_link:
+            errors.append(
+                f"Layer 2 file {parent_l2.name} Tests table does not contain valid clickable Markdown hyperlink to Layer 3 file '{rel_link}'"
+            )
 
         # Check Layer 1 links to Layer 2 using real Markdown hyperlink syntax
         l1_link = f"docs/kselftest/subsystems/{subsystem_name}.md"
