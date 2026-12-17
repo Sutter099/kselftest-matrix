@@ -30,13 +30,9 @@ SUBSYSTEMS_DIR = DOCS_DIR / "subsystems"
 
 def slugify(text: str) -> str:
     """GitHub / CommonMark heading slug generator."""
-    # Strip inline HTML like <a id="..."></a>
     clean = re.sub(r"<[^>]+>", "", text)
-    # Lowercase
     clean = clean.strip().lower()
-    # Remove punctuation characters except hyphens and spaces
     clean = re.sub(r"[^\w\s\-]", "", clean)
-    # Replace whitespace with single hyphens
     slug = re.sub(r"\s+", "-", clean)
     return slug
 
@@ -53,7 +49,6 @@ def extract_anchors_from_content(content: str) -> set[str]:
         h_match = re.match(r"^#{1,6}\s+(.+)$", line.strip())
         if h_match:
             heading_text = h_match.group(1)
-            # Strip markdown links inside heading e.g. [foo](bar) -> foo
             heading_text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading_text)
             anchors.add(slugify(heading_text))
     return anchors
@@ -101,26 +96,23 @@ def check_markdown_links() -> list[str]:
 
 def extract_markdown_links_from_text(text: str) -> list[str]:
     """Extract all clickable markdown link targets from text respecting escape parity and code spans."""
-    # Step 1: Strip unescaped inline code spans (single, double, or multi-backtick)
-    # A backtick is escaped if and only if preceded by an odd number of backslashes.
+    # Step 1: Replace unescaped inline code spans with spaces of equal length.
+    # Replacing with spaces prevents synthetic link concatenation across code span boundaries.
     cleaned = []
     i = 0
     n = len(text)
     while i < n:
-        bs_count = 0
-        j = i - 1
-        while j >= 0 and text[j] == "\\":
-            bs_count += 1
-            j -= 1
-        if bs_count % 2 == 0 and text[i] == "`":
-            # Start of code span: measure backtick run length
+        if text[i] == "`":
             b_len = 0
             while i + b_len < n and text[i + b_len] == "`":
                 b_len += 1
-            closer = "`" * b_len
-            end_idx = text.find(closer, i + b_len)
-            if end_idx != -1:
-                i = end_idx + b_len
+            # In CommonMark, code span closer must be the exact same number of backticks
+            closer_regex = re.compile(rf"(?<!`)(`{{{b_len}}})(?!`)")
+            m = closer_regex.search(text, i + b_len)
+            if m:
+                span_len = m.end() - i
+                cleaned.append(" " * span_len)
+                i = m.end()
                 continue
         cleaned.append(text[i])
         i += 1
@@ -131,6 +123,7 @@ def extract_markdown_links_from_text(text: str) -> list[str]:
     i = 0
     m = len(no_code)
     while i < m:
+        # An opening bracket is unescaped iff preceded by an even number of backslashes
         bs_count = 0
         j = i - 1
         while j >= 0 and no_code[j] == "\\":
@@ -175,34 +168,8 @@ def extract_tests_table_links(markdown_text: str) -> list[str]:
     table_links = []
 
     for line in markdown_text.splitlines():
-        # Check fenced code block opener / closer (``` or ~~~)
-        fence_match = re.match(r"^(`{3,}|~{3,})(.*)$", line.lstrip())
-        if fence_match:
-            f_str = fence_match.group(1)
-            f_char = f_str[0]
-            f_len = len(f_str)
-            rest = fence_match.group(2).strip()
-            if not in_code_block:
-                in_code_block = True
-                active_fence_char = f_char
-                active_fence_len = f_len
-                in_table = False
-                header_seen = False
-                delimiter_seen = False
-                continue
-            else:
-                if f_char == active_fence_char and f_len >= active_fence_len and not rest:
-                    in_code_block = False
-                    active_fence_char = ""
-                    active_fence_len = 0
-                continue
-
-        if in_code_block:
-            continue
-
-        # CommonMark tab stop indentation (4 columns of spaces/tabs = indented code block)
+        # CommonMark indentation: 4 spaces or tab equivalents count as indented code blocks
         col = 0
-        is_indented = False
         for ch in line:
             if ch == " ":
                 col += 1
@@ -210,13 +177,31 @@ def extract_tests_table_links(markdown_text: str) -> list[str]:
                 col += 4 - (col % 4)
             else:
                 break
-            if col >= 4:
-                is_indented = True
-                break
-        if is_indented:
-            in_table = False
-            header_seen = False
-            delimiter_seen = False
+
+        # Check code fence: by CommonMark specification, code fences CANNOT be indented >= 4 columns
+        if col < 4:
+            fence_match = re.match(r"^(`{3,}|~{3,})(.*)$", line.strip())
+            if fence_match:
+                f_str = fence_match.group(1)
+                f_char = f_str[0]
+                f_len = len(f_str)
+                rest = fence_match.group(2).strip()
+                if not in_code_block:
+                    in_code_block = True
+                    active_fence_char = f_char
+                    active_fence_len = f_len
+                    in_table = False
+                    header_seen = False
+                    delimiter_seen = False
+                    continue
+                else:
+                    if f_char == active_fence_char and f_len >= active_fence_len and not rest:
+                        in_code_block = False
+                        active_fence_char = ""
+                        active_fence_len = 0
+                    continue
+
+        if in_code_block or col >= 4:
             continue
 
         stripped = line.strip()
@@ -239,23 +224,28 @@ def extract_tests_table_links(markdown_text: str) -> list[str]:
         if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
             cells = [c.strip() for c in stripped.split("|")[1:-1]]
 
+            is_delimiter_syntax = all(re.match(r"^:?-+:?$", c) for c in cells) and len(cells) >= 2
+
             if not header_seen:
+                if is_delimiter_syntax:
+                    # GFM specification: a row of delimiter dashes cannot serve as a table header
+                    continue
                 header_seen = True
                 expected_cols = len(cells)
                 continue
             elif not delimiter_seen:
-                # GFM requirement: delimiter row MUST immediately follow the header row!
-                is_delimiter = (
-                    len(cells) == expected_cols
-                    and all(re.match(r"^:?-+:?$", c) for c in cells)
-                    and len(cells) >= 2
-                )
-                if is_delimiter:
+                # GFM Table requirement: delimiter row MUST immediately follow the header row with matching columns
+                if is_delimiter_syntax and len(cells) == expected_cols:
                     delimiter_seen = True
                     in_table = True
                     continue
                 else:
-                    header_seen = False
+                    # Delimiter did not match; if this row is not delimiter syntax, it can be a new header
+                    if not is_delimiter_syntax:
+                        header_seen = True
+                        expected_cols = len(cells)
+                    else:
+                        header_seen = False
                     in_table = False
                     continue
 
@@ -333,7 +323,6 @@ def check_three_layer_traceability() -> list[str]:
 
         # Strictly verify that Layer 2 Tests table contains an authentic clickable Markdown hyperlink
         actual_table_links = extract_tests_table_links(l2_text)
-        # Check if rel_link (or rel_link#anchor) is present in the table's clickable links
         has_clickable_link = any(
             link == rel_link or link.startswith(f"{rel_link}#") for link in actual_table_links
         )
@@ -410,14 +399,12 @@ def check_metric_consistency() -> list[str]:
                     f"and Layer 3 ({l3_file.name}) [{l3_p}/{l3_s}/{l3_f}]"
                 )
 
-    # 2. Check Dashboard total installed tests math
+    # 2. Check Dashboard total installed tests math and scoreboard sums
     if DASHBOARD.exists():
         dash_text = DASHBOARD.read_text(encoding="utf-8")
-        # Extract total installed tests count from text and scoreboard
         total_match = re.search(r"安装测试用例数\*{0,2}\s*\|\s*\*{0,2}([0-9,]+)\s*个", dash_text)
         if total_match:
             declared_total = int(total_match.group(1).replace(",", ""))
-            # Sum up counts from scoreboard table
             scoreboard_counts = []
             for line in dash_text.splitlines():
                 if line.strip().startswith("| **`") or line.strip().startswith("| **其他"):
