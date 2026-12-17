@@ -73,12 +73,40 @@ class TestVerifyIntegrity(unittest.TestCase):
         mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
         original = mm_l2.read_text(encoding="utf-8")
         try:
-            # Replace [原子明细](mm/ksft-hugetlb.md) with plain code text `mm/ksft-hugetlb.md`
             tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "`mm/ksft-hugetlb.md`")
             mm_l2.write_text(tampered, encoding="utf-8")
             res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 1)
-            self.assertIn("does not contain valid Markdown hyperlink to Layer 3 file", res.stdout)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
+    def test_traceability_rejects_backticked_table_link(self):
+        """Verifier must reject hyperlinks enclosed in backticks (non-clickable code spans)."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            # Wrap valid hyperlink in backticks: `[原子明细](mm/ksft-hugetlb.md)`
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "`[原子明细](mm/ksft-hugetlb.md)`")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file 'mm/ksft-hugetlb.md'", res.stdout)
+        finally:
+            mm_l2.write_text(original, encoding="utf-8")
+
+    def test_traceability_rejects_link_outside_table(self):
+        """Verifier must reject genuine hyperlinks moved outside table rows into paragraphs."""
+        mm_l2 = REPO_ROOT / "docs" / "kselftest" / "subsystems" / "mm.md"
+        original = mm_l2.read_text(encoding="utf-8")
+        try:
+            # Replace link in table row with plain text, and place link in paragraph above table
+            tampered = original.replace("[原子明细](mm/ksft-hugetlb.md)", "mm/ksft-hugetlb.md")
+            tampered = tampered.replace("## <a id=\"tests\"></a>Tests", "## <a id=\"tests\"></a>Tests\n\nParagraph link: [原子明细](mm/ksft-hugetlb.md)\n")
+            mm_l2.write_text(tampered, encoding="utf-8")
+            res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("does not contain valid clickable Markdown hyperlink to Layer 3 file 'mm/ksft-hugetlb.md'", res.stdout)
         finally:
             mm_l2.write_text(original, encoding="utf-8")
 

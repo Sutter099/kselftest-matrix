@@ -158,8 +158,8 @@ def check_three_layer_traceability() -> list[str]:
         l2_text = parent_l2.read_text(encoding="utf-8")
         rel_link = f"{subsystem_name}/{l3_path.name}"
 
-        # Extract Tests table from Layer 2 to ensure the test inventory itself links to Layer 3
-        tests_table_lines = []
+        # Extract Tests table rows from Layer 2 (strictly lines starting and ending with '|')
+        tests_table_rows = []
         in_tests = False
         for line in l2_text.splitlines():
             stripped = line.strip()
@@ -169,14 +169,21 @@ def check_three_layer_traceability() -> list[str]:
             elif in_tests and stripped.startswith("## "):
                 in_tests = False
                 continue
-            if in_tests:
-                tests_table_lines.append(line)
-        tests_table_content = "\n".join(tests_table_lines)
+            if in_tests and stripped.startswith("|") and stripped.endswith("|") and not stripped.startswith("|---"):
+                tests_table_rows.append(stripped)
 
-        # Strictly require a real Markdown hyperlink syntax [label](rel_link) inside the Tests table
+        # Strictly require an unquoted, clickable Markdown hyperlink [label](rel_link) inside an actual table row
         l2_link_pattern = re.compile(rf"\[[^\]]+\]\({re.escape(rel_link)}(?:#[^)]+)?\)")
-        if not l2_link_pattern.search(tests_table_content):
-            errors.append(f"Layer 2 file {parent_l2.name} Tests table does not contain valid Markdown hyperlink to Layer 3 file '{rel_link}'")
+        found_clickable_table_link = False
+        for row in tests_table_rows:
+            # Strip inline code spans (`...`) so backticked links are rejected
+            row_no_code = re.sub(r"`[^`]+`", "", row)
+            if l2_link_pattern.search(row_no_code):
+                found_clickable_table_link = True
+                break
+
+        if not found_clickable_table_link:
+            errors.append(f"Layer 2 file {parent_l2.name} Tests table does not contain valid clickable Markdown hyperlink to Layer 3 file '{rel_link}'")
 
         # Check Layer 1 links to Layer 2 using real Markdown hyperlink syntax
         l1_link = f"docs/kselftest/subsystems/{subsystem_name}.md"
