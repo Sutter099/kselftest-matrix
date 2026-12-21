@@ -53,25 +53,51 @@ select,.btn{cursor:pointer;max-width:min(100%,340px)}
 .box{background:white;border-radius:13px;border:1px solid var(--edge);box-shadow:0 3px 5px #102b4004;margin-top:18px}
 .pad{padding:17px 20px}
 .warn{background:#fff6df;border:1px solid #efdba8;border-radius:9px;padding:10px 14px;margin-top:10px;color:#78501b;white-space:pre-wrap}
-.stats{display:grid;grid-template-columns:repeat(5,1fr);padding:19px 0 16px}
-.stats a{color:var(--ink,inherit);padding:0 12%;border-left:1px solid var(--edge);font-size:13px}
-.stats a:first-child{border:0}
-.stats b{font:700 clamp(21px,3vw,32px)/1.3 var(--code);display:block;margin-top:4px}
+.overview{overflow:clip}
+.overview h2{font-size:19px}
+.overview input{width:195px}
+.switch{display:flex;padding:3px;background:#edf2f7;border-radius:9px}
+.switch button{border:0;font:inherit;font-weight:550;padding:5px 13px;background:transparent;color:var(--sub);cursor:pointer;border-radius:6px}
+.switch [aria-pressed=true]{background:white;color:var(--link);box-shadow:0 1px 4px #18345026}
+.matrix{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}
+.matrix th,.matrix td{padding:14px 20px;border-top:1px solid var(--edge)}
+.matrix thead{background:#f4f7fa;color:#465d71;font-size:13px}
+.matrix thead th{padding-block:10px}
+.matrix thead th:nth-child(1){width:9%}
+.matrix thead th:nth-child(2){width:26%}
+.matrix thead th:nth-child(4){width:16%}
+.matrix tbody td:first-child{color:var(--sub)}
+.matrix tbody th a{font:600 15px/1.5 var(--code);color:#183854}
+.matrix tbody tr:hover{background:#f6faff}
+.matrix tfoot{background:#f2f7fd;font-weight:650}
+.matrix .open{display:inline-block;padding-block:4px}
+.matrix .open:after{content:' →'}
+.tally{display:grid;grid-template-columns:repeat(4,1fr);align-items:center;gap:8px}
+.tally span{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:13px}
+.tally b{font-size:17px;font-weight:650}
+.tally .none{color:#697b8a}
+@media(max-width:800px){
+ .matrix th,.matrix td{padding:12px 8px}.matrix thead th:first-child{width:10%}.matrix thead th:nth-child(2){width:24%}
+ .tally{gap:4px}.tally span{gap:5px}.matrix tbody th a{font-size:13px}
+ .overview input{width:auto;flex:1 1 120px}
+}
+@media(max-width:600px){
+ .matrix th,.matrix td{padding:9px 3px;text-align:center;font-size:12px}
+ .matrix thead th:nth-child(1){width:11%}.matrix thead th:nth-child(2){width:28%}.matrix thead th:nth-child(4){width:14%}
+ .matrix tbody th a{font-size:12px}.matrix .open:after{content:none}.matrix .open{display:block;padding-block:11px}
+ .tally{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr;gap:0}.tally span{flex-direction:column;gap:0;font-size:12px}.tally b{font-size:15px}
+ .switch button{padding:5px 8px;font-size:13px}.overview h2{font-size:16px}.overview select,.overview input{font-size:14px;padding:6px 8px}
+}
 .bar{display:flex;gap:2px;background:#edf1f4;height:7px;overflow:hidden;border-radius:6px}
 .bar i{background:var(--bar)}
-.box>.bar{height:9px;margin:0 2.4% 18px}
 .strip{border-top:1px solid var(--edge);padding:10px 20px}
 .grid{display:grid;align-items:center;gap:14px;padding:11px 20px;border-top:1px solid #e9eef3}
 .grid:hover{background:#f8fbff}
-.coll{grid-template-columns:2fr 1.6fr repeat(5,.6fr);text-align:right}
-.coll>:first-child{text-align:left}
 .label,.label:hover{color:var(--sub);font-size:12px;font-weight:600;background:#f6f9fb;padding-block:9px}
-.num{color:var(--ink,#1f374e);font:600 14px var(--code)}
-.zero{color:#8a99a8;font-weight:400}
 .empty{padding:36px 16px;text-align:center;color:var(--sub)}
 footer{margin-top:22px;text-align:center}
-@media(max-width:800px){header .wrap{padding-top:14px;gap:4px;display:block}nav{gap:0;justify-content:space-between;font-size:13px}nav a{padding:12px 0 9px}main.wrap{padding-top:18px}.pad,.strip,.grid{padding:12px}.grid,.row{gap:8px}.coll{grid-template-columns:1.7fr repeat(5,minmax(34px,.65fr));gap:4px;padding-inline:9px}.coll>:nth-child(2){display:none}.coll .mono,.num{font-size:12px}.stats{padding:12px 0}.stats a{font-size:11px;padding:0 8%}.box>.bar{margin-bottom:12px}.box{margin-top:13px}.strip{font-size:13px}}
-@media(max-width:520px){.stats span{display:none}.stats b{font-size:19px}.coll{font-size:11px}.fill,input{flex-basis:100%}select{max-width:100%}input,select{font-size:16px}.tag{padding:2px 5px}}
+@media(max-width:800px){header .wrap{padding-top:14px;gap:4px;display:block}nav{gap:0;justify-content:space-between;font-size:13px}nav a{padding:12px 0 9px}main.wrap{padding-top:18px}.pad,.strip,.grid{padding:12px}.grid,.row{gap:8px}.box{margin-top:13px}.strip{font-size:13px}}
+@media(max-width:520px){.fill,input{flex-basis:100%}select{max-width:100%}input,select{font-size:16px}.tag{padding:2px 5px}}
 .round{grid-template-columns:1.15fr 2.5fr 1.25fr 1.9fr;align-items:start}
 .round.active{background:#f2f8ff;box-shadow:inset 3px 0 var(--link)}
 .round .tag{margin:2px 4px 2px 0}
@@ -124,12 +150,49 @@ function stats(items){
 function bar(n){return div('bar',groups.filter(k=>n[k]).map(k=>{
  const i=el('i',k);i.style.flex=n[k];i.title=`${k==='other'?'其他':k} ${n[k]}`;return i;
 }))}
-function metrics(items){
- const n=stats(items);
- return div('box',div('stats',link(['入口总数',el('b','',n.total)],route('list')),
- groups.map((k,i)=>link([k==='other'?'其他':k,k!=='other'&&el('span','',' · '+labels[i]),el('b','',n[k])],route('list',{s:k}),k))),bar(n),
- div('strip row muted',...states.slice(3).filter(k=>n[k]).map(k=>link(`${k} ${n[k]}`,route('list',{s:k}))),
- '只统计本轮入口，子测试单独计数。'));
+function tally(n){
+ return div('tally',groups.map((k,i)=>(k!=='other'||n.other>0)&&
+  el('span',n[k]?k:'none',labels[i],el('b','',n[k]))));
+}
+function overview(rows,all,leaves){
+ const search=el('input'),count=el('small'),body=el('tbody'),foot=el('tfoot');
+ const mode=div('switch'),heading=el('th'),summary=div('strip row muted');
+ const filter=select('筛选集合',[['','全部类别'],['zero','无判决'],...groups.map((k,i)=>[k,'含'+labels[i]])],p.s||'',s=>update('s',s));
+ search.type='search';search.placeholder='搜索类别名称';search.setAttribute('aria-label',search.placeholder);search.value=p.q||'';
+ count.setAttribute('aria-live','polite');
+ const table=el('table','matrix',el('thead','',el('tr','',el('th','','序号'),el('th','','类别名称'),heading,el('th','','详情'))),body,foot);
+ table.setAttribute('aria-label','各类别测试结果');
+ for(const [key,label] of [['','按入口'],['sub','按子测试']]){
+  const button=el('button','',label);
+  button.onclick=()=>{delete p.s;filter.value='';update('level',key)};mode.append(button);
+ }
+ function update(k,value){
+  if(value)p[k]=value;else delete p[k];history.replaceState(null,'',route('home',p));refresh();
+ }
+ function refresh(){
+  const sub=p.level==='sub',s=filter.value,q=search.value.trim().toLowerCase();
+  heading.textContent=sub?'子测试统计':'测试入口统计';
+  mode.children[0].setAttribute('aria-pressed',!sub);mode.children[1].setAttribute('aria-pressed',sub);
+  const visible=[];
+  for(const [i,{c,entries,subs,installed}] of rows.entries()){
+   const n=sub?subs:entries;
+   if(!has(q,c)||(s&&(s==='zero'?n.total:!n[s])))continue;
+   const href=route('list',{c}),more=link('详情',href,'open');
+   more.setAttribute('aria-label','查看 '+c+' 详情');
+   const empty=installed===0?'无安装入口':!entries.total?'未调度':'无可见判决';
+   visible.push(el('tr','',el('td','',i+1),el('th','',link(c,href)),
+    el('td','',n.total?tally(n):el('small','',empty)),el('td','',more)));
+  }
+  const blank=el('td','empty','没有匹配的类别');blank.colSpan=4;
+  body.replaceChildren(...(visible.length?visible:[el('tr','',blank)]));
+  count.textContent=visible.length===rows.length?`共 ${rows.length} 类`:`${visible.length} / ${rows.length} 类`;
+  const total=sub?leaves:all,first=el('th','',`本轮合计 · ${total.total} 项`);first.colSpan=2;
+  foot.replaceChildren(el('tr','',first,el('td','',total.total?tally(total):'无可见判决'),el('td','',sub?null:link('全部',route('list'),'open'))));
+  summary.replaceChildren(sub?'只统计串口中可见的子测试判决。':'入口与子测试分开统计。',
+   ...states.slice(3).filter(k=>total[k]).map(k=>sub?tag(`${k} ${total[k]}`):link(`${k} ${total[k]}`,route('list',{s:k}))));
+ }
+ search.oninput=()=>update('q',search.value);refresh();
+ return div('box overview',div('pad row between',row(title('测试类别'),count),mode,row(search,filter)),table,summary);
 }
 // Keep live filters addressable without replacing the focused input.
 function browse(name,items,columns,render,match,placeholder,options=[],extra=[]){
@@ -138,7 +201,7 @@ function browse(name,items,columns,render,match,placeholder,options=[],extra=[])
  count.setAttribute('aria-live','polite');
  function refresh(){
   const q=input.value.trim().toLowerCase(),rows=items.filter(x=>match(x,q,p.s));
-  const size=v==='home'?Math.max(1,items.length):100;
+  const size=100;
   const pages=Math.ceil(rows.length/size),page=Math.min(pages||1,Math.max(1,parseInt(p.page)||1));
   count.textContent=`${rows.length} / ${items.length}`;
   const turn=(text,i)=>link(text,route(v,{...p,page:i}),'btn');
@@ -154,24 +217,21 @@ function distribution(items){
  const n=stats(items);return `${n.PASS} PASS · ${n.FAIL} FAIL · ${n.SKIP} SKIP`+(n.other?` · 其他 ${n.other}`:'');
 }
 function home(){
- const map=new Map(r.collections.map(c=>[c,[]]));
- for(const [id,e] of Object.entries(r.entries)){
-  const c=collection(id);if(!map.has(c))map.set(c,[]);map.get(c).push(e);
- }
- const rows=Array.from(map,([c,items])=>[c,stats(items)]);
+ const names=new Set([...r.collections,...r.installed.map(collection),...Object.keys(r.entries).map(collection)]);
+ const map=new Map(Array.from(names,c=>[c,{c,items:[],installed:0}]));
+ for(const id of r.installed)map.get(collection(id)).installed++;
+ for(const [id,e] of Object.entries(r.entries))map.get(collection(id)).items.push(e);
+ const rows=Array.from(map.values(),({c,items,installed})=>({c,installed,entries:stats(items),subs:stats(items.flatMap(e=>e.subs))}));
  const all=Object.values(r.entries),leaves=all.flatMap(e=>e.subs);
  const absent=Object.keys(tracks).filter(c=>!map.has(c));
  const initial=runs.find(t=>t.profile===r.profile&&t.platform===r.platform&&t.scope===r.scope&&t.complete);
- main.append(metrics(all),box(div('stack',row(title('可见子项'),distribution(leaves)),
+ main.append(overview(rows,stats(all),stats(leaves)),box(el('details','stack',
+ el('summary','','本轮说明与导出　·　可见子项：',distribution(leaves)),
  div('muted',`安装 ${r.installed.length} · 计划 ${all.length} · 无子项判决的入口 ${all.filter(e=>!e.subs.length).length} · 子项不能与入口相加。`),
  initial&&initial!==r&&r.complete&&initial.planned.length===r.planned.length&&initial.planned.every(k=>get(r.entries,k))&&div('muted',`同范围入口 · ${initial.id} → ${r.id}　`+['PASS','FAIL','SKIP'].map(k=>`${k} ${stats(Object.values(initial.entries))[k]} → ${stats(all)[k]}`).join('　')),
  absent.length>0&&el('details','',el('summary','',`其他轮次的集合历史 · ${absent.length}`),row(...absent.map(c=>link(c,route('list',{c},byId.get(tracks[c].at(-1).id)))))),
  row(title(r.change.title),link('查看本轮修改与动机 →',route('env'))),
- row(initial&&initial!==r&&link('与首轮 '+initial.id+' 对比',route('diff',{a:initial.id}),'btn'),link(`全部 ${runs.length} 轮`,route('history'),'btn'),link('入口 CSV','entries.csv'),link('子项 CSV','subtests.csv'),link('Markdown','README.md')))),browse('测试集合',rows,
- div('grid coll label',...['集合名称','状态分布','入口','PASS','FAIL','SKIP','其他'].map(x=>el('span','',x))),
- ([c,n])=>div('grid coll',link(c,route('list',{c}),'mono'),bar(n),...['total',...groups].map(k=>el('span','num '+(n[k]?k:'zero'),n[k]))),
- ([c,n],q,s)=>has(q,c)&&(!s||(s==='zero'?!n.total:n[s]>0)),'搜索集合名称',
- [['','全部集合'],['zero','零入口'],...groups.map((k,i)=>[k,'含'+labels[i]])]));
+ row(initial&&initial!==r&&link('与首轮 '+initial.id+' 对比',route('diff',{a:initial.id}),'btn'),link(`全部 ${runs.length} 轮`,route('history'),'btn'),link('入口 CSV','entries.csv'),link('子项 CSV','subtests.csv'),link('Markdown','README.md')))));
 }
 function file(t,name,text){
  if(!t.id||/^\.{1,2}$|[\\/]/.test(t.id))return tag('路径无效');
@@ -379,17 +439,22 @@ function draw(){
  main.replaceChildren();nav.replaceChildren();
  if(!r){main.append(box('暂无测试轮次。'));return}
  for(const [k,label] of Object.entries(tabs)){
-  const a=link(label,route(k));if(v===k)a.setAttribute('aria-current','page');nav.append(a);
+  const a=link(label,k==='home'?'#v=home':route(k));if(v===k)a.setAttribute('aria-current','page');nav.append(a);
  }
  document.title=`${tabs[v]} · ${r.id} · kselftest`;
  if(id&&!byId.has(id))main.append(div('warn','未找到指定轮次，已切换至 '+r.id));
  if(!byId.has(current))main.append(div('warn','暂无合格全量轮次。下方仅展示所选记录。'));
  const currentLink=current!==r.id&&byId.has(current)?link('回到当前全量',route('home',{},byId.get(current)),'btn'):null;
- main.append(div('row head',el('h1','mono',r.id),tag(current===r.id?'当前全量':scope(r),'info'),tag(r.complete?'入口闭合':'不完整',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('切换轮次',r,k=>location.hash=route(v,v==='list'&&p.c?{c:p.c}:{},byId.get(k)))),
- div('muted',[r.at,r.platform,r.version,r.profile].join('　/　')));
+ const homeView=v==='home';
+ const stamp=r.at.replace(/\.\d+(?=Z|[+-])/, '').replace('T',' ').replace(/(?:Z|\+00:00)$/,' UTC');
+ const heading=homeView?el('h1','',current===r.id?'当前测试总览':'本轮测试总览'):el('h1','mono',r.id);
+ main.append(div('row head',heading,homeView&&el('strong','mono',r.version),tag(current===r.id?'当前全量':scope(r),'info'),
+ (!homeView||!r.complete)&&tag(r.complete?'入口闭合':'不完整',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('切换轮次',r,k=>location.hash=route(v,v==='list'&&p.c?{c:p.c}:{},byId.get(k)))),
+ div('muted',[r.platform,homeView?r.id:r.version,r.profile,homeView?stamp:r.at].join('　/　')));
  const notes=[r.scope==='targeted'?'专项结果独立展示，不回填全量统计。':'',...r.issues,...r.caveats].filter(Boolean);
- if(notes.length)main.append(div('warn',notes.join('\n')));
+ if(notes.length&&(!homeView||!r.complete||r.scope==='targeted'))main.append(div('warn',notes.join('\n')));
  ({home,list,history:timeline,env,diff})[v]();
+ if(homeView&&r.complete&&r.scope!=='targeted'&&notes.length)main.append(div('warn',notes.join('\n')));
  main.append(el('footer','','kselftest　/　离线快照 · 归档 '+head.slice(0,12)+' · 解析器 '+processor['serial.py'].slice(0,12)));
 }
 window.onhashchange=()=>{draw();scrollTo(0,0)};draw();
