@@ -39,7 +39,8 @@ def read(path):
 
 def save(path, value):
     path.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf8"
+        json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf8",
     )
 
 
@@ -84,9 +85,13 @@ def validate(m):
         )
     for key, value in m.get("requires", {}).items():
         check(
-            re.fullmatch(r"CONFIG_\w+", key) and isinstance(value, str), "bad Kconfig requirement"
+            re.fullmatch(r"CONFIG_\w+", key) and isinstance(value, str),
+            "bad Kconfig requirement",
         )
-        check(m.get("config_reasons", {}).get(key, "").strip(), f"missing config_reasons for {key}")
+        check(
+            m.get("config_reasons", {}).get(key, "").strip(),
+            f"missing config_reasons for {key}",
+        )
     if m["change"]["kind"] == "config":
         check(m.get("requires"), "config experiment needs explicit requirements")
     check(m["scope"] in ("full", "targeted"), "unknown scope")
@@ -94,12 +99,19 @@ def validate(m):
         check(isinstance(m[key], str) and m[key].strip(), f"missing {key}")
     for key in ["planned", "installed"]:
         ids = m[key]
-        check(isinstance(ids, list) and ids and len(set(ids)) == len(ids), f"invalid {key}")
-        check(all(re.fullmatch(r"[^:\s]+:[^:\s]+", i) for i in ids), f"invalid ID in {key}")
+        check(
+            isinstance(ids, list) and ids and len(set(ids)) == len(ids),
+            f"invalid {key}",
+        )
+        check(
+            all(re.fullmatch(r"[^:\s]+:[^:\s]+", i) for i in ids),
+            f"invalid ID in {key}",
+        )
     check(set(m["planned"]) <= set(m["installed"]), "entry not in inventory")
     if m["scope"] == "full":
         check(
-            set(m["planned"]) == set(m["installed"]), "full plan differs from installed inventory"
+            set(m["planned"]) == set(m["installed"]),
+            "full plan differs from installed inventory",
         )
     for k in ["kernel", "tests", "ramdisk", "toolchain", "command"]:
         check(m["env"].get(k), f"missing env.{k}")
@@ -120,7 +132,8 @@ def validate(m):
     )
     check(set(c["targets"]) <= set(c["explanation"]), "missing per-target explanation")
     check(
-        c["kind"] == "baseline" or (m.get("base") and c["targets"]), "change needs base and targets"
+        c["kind"] == "baseline" or "extras" in m or (m.get("base") and c["targets"]),
+        "change needs base and targets",
     )
     m.setdefault("base", None)
     m.setdefault("at", datetime.now(UTC).isoformat())
@@ -136,7 +149,8 @@ def symbols(config):
             values.append(match.groups())
         elif match := re.fullmatch(r"# (CONFIG_\w+) is not set", line):
             values.append((match[1], "n"))
-    check(values, "no kernel symbols in config")
+    # A zero-byte config is the sentinel for an unavailable recipe output.
+    check(values or not config.stat().st_size, "no kernel symbols in config")
     return unique(values)
 
 
@@ -148,7 +162,7 @@ def unmet(m, config):
     ]
 
 
-def inspect(folder, m) -> dict:
+def inspect(folder, m, *, detailed=False) -> dict:
     done, hashes, inventory, problems = [], [], [], []
     reading = False
     inventory_seen = False
@@ -180,11 +194,33 @@ def inspect(folder, m) -> dict:
                     done.append(n)
                 yield text
 
-    result = parse(lines(), m["planned"], done=m["done"])
+    result = parse(lines(), m["planned"], done=m["done"], detailed=detailed)
     last = max(row["line"] or 0 for row in result["entries"].values())
     if len(done) != 1 or done[0] <= last:
         result["issues"].append("missing, early or repeated completion marker")
-    config_sha = digest(folder / "config.txt")
+    config = symbols(folder / "config.txt")
+    config_sha = digest(folder / "config.txt") if config else None
+    if "extras" in m:
+        check(bool(config) == m["config_available"], "inconsistent config availability")
+        if not config:
+            problems.append("config unavailable")
+        problems.extend(f"{key} unavailable" for key, sha in m["observed"].items() if not sha)
+        for name, actual in m["observed"].items():
+            requested = m["env"][name]
+            if (
+                actual
+                and re.fullmatch("[a-fA-F0-9]{64}", requested)
+                and requested.lower() != actual
+            ):
+                problems.append(f"{name} digest mismatch")
+        if m["inventory_source"] == "expected":
+            problems.append("installed inventory unavailable; using expected inventory")
+        if m["inventory_source"] == "mismatch":
+            problems.append("inventory differs from plan source")
+        if m["execution_status"] not in ("completed", "incomplete"):
+            problems.append(m["execution_status"])
+    else:
+        check(config, "no kernel symbols in config")
     if hashes and hashes != [config_sha]:
         problems.append("guest IKCONFIG mismatch")
     if reading or inventory_seen and inventory != m["installed"]:
@@ -197,7 +233,7 @@ def inspect(folder, m) -> dict:
         problems.append("config digest mismatch")
     if m.get("transport_error"):
         problems.append(m["transport_error"])
-    missing = unmet(m, symbols(folder / "config.txt"))
+    missing = unmet(m, config) if config else []
     if missing and m.get("preflight_blocked"):
         for e in result["entries"].values():
             e.update(status="CONFIG_UNMET", reason="; ".join(missing))
@@ -229,6 +265,8 @@ def inspect(folder, m) -> dict:
 
 
 def config_diff(a, b):
+    if not a or not b:
+        return []
     return [
         f"{k}: {a.get(k, 'ABSENT')} → {b.get(k, 'ABSENT')}"
         for k in sorted(a.keys() | b.keys())
@@ -259,7 +297,18 @@ def manifests(root, query):
     return [item for _, item in sorted(result, key=lambda pair: pair[0])]
 
 
-def load(root) -> dict:
+def check_links(m, rows):
+    check(m["base"] is None or any(r["id"] == m["base"] for r in rows), "unknown baseline")
+    if "extras" in m:
+        check(m["base"] == m["compare_to"], "conflicting comparison")
+        parent = m["parent_run_id"]
+        check(
+            parent is None or any(r["id"] == parent for r in rows),
+            "unknown parent_run_id",
+        )
+
+
+def load(root, *, detailed=False) -> dict:
     """Read a consistent snapshot while holding the caller's lock."""
     rows = []
     previous = None
@@ -272,24 +321,32 @@ def load(root) -> dict:
             f"unexpected archive path: {d}",
         )
         receipt = read(d / "seal.json")
-        for file in FILES:
+        manifest = d / "manifest.json"
+        check(
+            not manifest.is_symlink() and manifest.is_file(),
+            f"{d.name}: missing manifest.json",
+        )
+        m = read(manifest)
+        files = evidence_files(m)
+        check(set(receipt["files"]) == set(files), f"{d.name}: inconsistent sealed files")
+        for file in files:
             path = d / file
             check(
                 not path.is_symlink() and path.is_file() and digest(path) == receipt["files"][file],
                 f"{d.name}: missing or modified {file}",
             )
-        folders.append((receipt["sequence"], d, receipt))
-    for index, (number, d, receipt) in enumerate(sorted(folders), 1):
+        folders.append((receipt["sequence"], d, receipt, m))
+    for index, (number, d, receipt, m) in enumerate(sorted(folders), 1):
         check(
-            index == number and previous == receipt["previous"], f"{d.name}: broken receipt chain"
+            index == number and previous == receipt["previous"],
+            f"{d.name}: broken receipt chain",
         )
         previous = digest(d / "seal.json")
-        m = read(d / "manifest.json")
         validate(m)
+        check_links(m, rows)
         check(m["id"] == d.name, "manifest identity mismatch")
-        run = inspect(d, m)
+        run = inspect(d, m, detailed=detailed)
         if m["base"]:
-            check(any(r["id"] == m["base"] for r in rows), "invalid base")
             run["config_diff"] = config_diff(
                 symbols(d.parent / m["base"] / "config.txt"), symbols(d / "config.txt")
             )
@@ -314,6 +371,8 @@ def load(root) -> dict:
         None,
     )
     by_id = {r["id"]: r for r in rows}
+    sources = {d.name: (d, m) for _, d, _, m in folders}
+    review_runs = {} if detailed else by_id
     chain = hashlib.sha256((previous or "").encode())
     for path in sorted((root / "reviews").glob("*.json")):
         check(not path.is_symlink(), "invalid review path")
@@ -323,14 +382,25 @@ def load(root) -> dict:
             path.stem == note["id"] and review_digest(note) == obj["sha256"],
             f"review seal mismatch: {path}",
         )
-        validate_note(by_id, note)
+        # Reviews cite legacy display names, not detailed audit identities.
+        rid = note["run"]
+        if detailed and rid not in review_runs:
+            review_runs[rid] = inspect(*sources[rid])
+        validate_note(review_runs, note)
         check(
-            note["serial_sha256"] == by_id[note["run"]]["actual_serial_sha256"],
+            note["serial_sha256"]
+            == review_runs[rid]["actual_serial_sha256"]
+            == by_id[rid]["actual_serial_sha256"],
             "review log changed",
         )
-        by_id[note["run"]]["reviews"].append(note)
+        by_id[rid]["reviews"].append(note)
         chain.update(obj["sha256"].encode())
-    return {"current": current, "runs": rows, "head": chain.hexdigest(), "run_head": previous}
+    return {
+        "current": current,
+        "runs": rows,
+        "head": chain.hexdigest(),
+        "run_head": previous,
+    }
 
 
 def review_digest(note):
@@ -359,7 +429,10 @@ def validate_note(runs, note):
         note["confidence"] in ["hypothesis", "observed", "controlled", "refuted", "unknown"],
         "bad confidence",
     )
-    check(note["reason"].strip() and note["author"].strip(), "review needs reason and author")
+    check(
+        note["reason"].strip() and note["author"].strip(),
+        "review needs reason and author",
+    )
     r = runs[note["run"]]
     e = r["entries"][note["entry"]]
     refs = note["lines"]
@@ -371,7 +444,10 @@ def validate_note(runs, note):
     )
     if note.get("sub"):
         matches = [s for s in e["subs"] if s["name"] == note["sub"]]
-        check(len(matches) == 1 and matches[0]["line"] in refs, "cite the unique subtest verdict")
+        check(
+            len(matches) == 1 and matches[0]["line"] in refs,
+            "cite the unique subtest verdict",
+        )
     elif e["line"]:
         check(e["line"] in refs, "cite the entry verdict")
 
@@ -393,6 +469,76 @@ def annotate(root, spec):
         return note
 
 
+@contextmanager
+def staging(root, m):
+    """Serialize preflight, execution and atomic publication under the same lock."""
+    with lock(root):
+        data = load(root)
+        parent = root / "runs"
+        parent.mkdir(exist_ok=True)
+        dest = parent / m["id"]
+        check(not os.path.lexists(dest), f"{dest.name} already recorded")
+        check_links(m, data["runs"])
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".record-") as tmp:
+            stage = Path(tmp) / "run"
+            stage.mkdir()
+            yield stage
+            receipt = {
+                "sequence": len(data["runs"]) + 1,
+                "previous": data["run_head"],
+                "files": {k: digest(stage / k) for k in evidence_files(m)},
+            }
+            save(stage / "seal.json", receipt)
+            os.rename(stage, dest)
+
+
+def evidence_files(m):
+    extras = m.get("extras", [])
+    check(
+        isinstance(extras, list)
+        and all(isinstance(name, str) for name in extras)
+        and len(set(extras)) == len(extras)
+        and set(extras)
+        <= {
+            "recipe.json",
+            "candidate.patch",
+            "fragment.txt",
+            "build.log",
+            "runner.stderr.txt",
+            "runner.stdout.txt",
+            "kselftest-list.txt",
+            "expected-list.txt",
+            "invalid-config.txt",
+        },
+        "invalid extras",
+    )
+    return (*FILES, *extras)
+
+
+def finish(stage, m, serial, changes=None):
+    with (
+        serial.open("rb") as src,
+        gzip.GzipFile(str(stage / "serial.txt.gz"), "wb", mtime=0) as out,
+    ):
+        shutil.copyfileobj(src, out)
+    if changes:
+        shutil.copyfile(changes, stage / "changes.txt")
+    else:
+        save(stage / "changes.txt", m["change"])
+    result = inspect(stage, m)
+    if "extras" in m and m["execution_status"] == "completed" and not result["complete"]:
+        result["execution_status"] = m["execution_status"] = "incomplete"
+    if "extras" in m:
+        m["actual"] = result["actual"] = {
+            "started_entries": [k for k, e in result["entries"].items() if e["start"]],
+            "verdict_entries": [k for k, e in result["entries"].items() if e["line"]],
+            "serial_sha256": result["actual_serial_sha256"],
+            "config_sha256": result["actual_config_sha256"],
+        }
+    save(stage / "manifest.json", m)
+    return result
+
+
 def record(root, spec, config, *, serial=None, changes=None, command=None, timeout=3600) -> dict:
     check(bool(command) != bool(serial), "provide serial or capture argv")
     check(timeout > 0, "nonpositive timeout")
@@ -407,59 +553,33 @@ def record(root, spec, config, *, serial=None, changes=None, command=None, timeo
             changes and changes.stat().st_size,
             "supply the exact patch or change record via --changes",
         )
-    with lock(root):
-        data = load(root)
-        parent = root / "runs"
-        parent.mkdir(exist_ok=True)
-        dest = parent / m["id"]
-        check(not dest.exists(), f"{dest.name} already recorded")
-        check(
-            m["base"] is None or any(r["id"] == m["base"] for r in data["runs"]), "unknown baseline"
-        )
-        with tempfile.TemporaryDirectory(dir=parent, prefix=".record-") as tmp:
-            stage = Path(tmp) / "run"
-            stage.mkdir()
-            shutil.copyfile(config, stage / "config.txt")
-            missing = unmet(m, symbols(stage / "config.txt"))
-            if command:
-                m["env"].update(command=command, cwd=str(Path.cwd()), timeout=timeout)
-                serial = Path(tmp) / "serial"
-                with serial.open("wb") as out:
-                    if missing:
-                        m["preflight_blocked"] = True
-                    else:
-                        try:
-                            proc = subprocess.run(
-                                command,
-                                stdout=out,
-                                stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL,
-                                timeout=timeout,
-                                check=False,
-                            )
-                            m["returncode"] = proc.returncode
-                            if proc.returncode:
-                                m["transport_error"] = f"capture exit {proc.returncode}"
-                        except (OSError, subprocess.TimeoutExpired) as err:
-                            m["transport_error"] = str(err)
-                m["finished"] = datetime.now(UTC).isoformat()
-            assert serial is not None
-            with (
-                serial.open("rb") as src,
-                gzip.GzipFile(str(stage / "serial.txt.gz"), "wb", mtime=0) as out,
-            ):
-                shutil.copyfileobj(src, out)
-            if changes:
-                shutil.copyfile(changes, stage / "changes.txt")
-            else:
-                save(stage / "changes.txt", m["change"])
-            save(stage / "manifest.json", m)
-            result = inspect(stage, m)
-            receipt = {
-                "sequence": len(data["runs"]) + 1,
-                "previous": data["run_head"],
-                "files": {k: digest(stage / k) for k in FILES},
-            }
-            save(stage / "seal.json", receipt)
-            os.rename(stage, dest)
-            return result
+    check("extras" not in m, "reserved extras field")
+    with staging(root, m) as stage:
+        shutil.copyfile(config, stage / "config.txt")
+        values = symbols(stage / "config.txt")
+        check(values, "no kernel symbols in config")
+        missing = unmet(m, values)
+        if command:
+            m["env"].update(command=command, cwd=str(Path.cwd()), timeout=timeout)
+            serial = stage.parent / "serial"
+            with serial.open("wb") as out:
+                if missing:
+                    m["preflight_blocked"] = True
+                else:
+                    try:
+                        proc = subprocess.run(
+                            command,
+                            stdout=out,
+                            stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL,
+                            timeout=timeout,
+                            check=False,
+                        )
+                        m["returncode"] = proc.returncode
+                        if proc.returncode:
+                            m["transport_error"] = f"capture exit {proc.returncode}"
+                    except (OSError, subprocess.TimeoutExpired) as err:
+                        m["transport_error"] = str(err)
+            m["finished"] = datetime.now(UTC).isoformat()
+        assert serial is not None
+        return finish(stage, m, serial, changes)

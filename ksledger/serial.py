@@ -1,13 +1,17 @@
 """Parse kselftest stdio runner TAP without modifying the serial evidence."""
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _OFFICIAL = re.compile(r"selftests:\s*([^:\s]+):\s*(\S+)")
 _PLAN = re.compile(r"1\.\.([0-9]{1,10})(?:\s+#\s*(.*))?")
-_RESULT = re.compile(r"(not ok|ok)\s+([0-9]{1,10})\s+(?:-\s+)?(.+)")
+_VERDICT = r"(not ok|ok)\s+([0-9]{1,10})"
+_DESCRIPTION = r"\s+(?:-\s+)?(.+)"
+_RESULT = re.compile(_VERDICT + _DESCRIPTION)
+_OPTIONAL_NAME = re.compile(_VERDICT + "(?:" + _DESCRIPTION + ")?")
 _TAP_LIKE = re.compile(r"(?:(?:not )?ok\b|\d+\.\.|K?TAP version\b|Bail out!)")
 _LOSS = re.compile(
     r"\b(?:(?:lines?|bytes?) omitted|omitted \d+ (?:lines?|bytes?)|lines skipped: \d+|"
@@ -49,6 +53,9 @@ def _status(kind: str, reason: str) -> str:
 @dataclass
 class _Level:
     first_leaf: int
+    first_parent: int
+    start: int
+    plan_line: int | None = None
     expected: int | None = None
     seen: int = 0
 
@@ -59,6 +66,8 @@ class _Children:
     def __init__(self, entry: dict):
         self.entry = entry
         self.subs = entry["subs"]
+        self.parents = entry.get("parents", [])
+        self.detailed = "parents" in entry
         self.levels: dict[int, _Level] = {}
 
     def flag(self, name: str) -> None:
@@ -66,15 +75,46 @@ class _Children:
         if name not in flags:
             flags.append(name)
 
-    def close(self, depth: int = 0) -> int:
-        """Close deeper plans. Return the first leaf awaiting its parent name."""
-        first = len(self.subs)
+    def _bad(self, line: int, message: str) -> None:
+        self.flag("malformed_inner_plan")
+        if self.detailed:
+            self.entry["warnings"].append(f"line {line}: {message}")
+
+    def _check(self, plan: _Level) -> None:
+        if plan.expected is None:
+            self._bad(plan.start, "missing inner plan")
+        elif plan.expected != plan.seen:
+            self._bad(
+                plan.plan_line or plan.start,
+                f"inner plan {plan.expected}, saw {plan.seen} results",
+            )
+
+    def _prefix(self, block: _Level, name: str) -> None:
+        for sub in self.subs[block.first_leaf :] + self.parents[block.first_parent :]:
+            if not self.detailed:
+                sub["name"] = name + " / " + sub["name"]
+            elif name:
+                sub["path"].insert(0, name)
+                sub["name"] = " / ".join(sub["path"])
+            else:
+                sub["ambiguous"] = True
+
+    def close(self, depth: int = 0) -> _Level | None:
+        """Close deeper plans. Return the block awaiting its parent verdict."""
+        plan = None
         while self.levels and next(reversed(self.levels)) > depth:
             level, plan = self.levels.popitem()
-            if plan.expected != plan.seen or level > depth + 1:
-                self.flag("malformed_inner_plan")
-            first = plan.first_leaf
-        return first
+            self._check(plan)
+            if level > depth + 1:
+                self._bad(plan.start, "missing inner parent verdict")
+                if self.detailed:
+                    self._prefix(plan, "")
+        return plan
+
+    def loss(self, line: int) -> None:
+        self.entry["warnings"].append(f"line {line}: omitted or truncated output")
+        if child := self.close(1):
+            self._prefix(child, "")
 
     def feed(self, text: str, line: int) -> None:
         prefix = re.match(r"(?:#\s*)+", text)
@@ -85,56 +125,88 @@ class _Children:
         body = text[prefix.end() :]
         self._coverage(body)
         # ksft_exit_fail() may emit a bailout after a complete plan.
-        if body.startswith("Bail out!") or not _TAP_LIKE.match(body):
+        if body.startswith("Bail out!"):
+            if self.detailed:
+                self.entry["warnings"].append(f"line {line}: {body[:120]}")
             return
-        first = self.close(depth)
-        if _HEADER.fullmatch(body):
-            if depth in self.levels:
-                previous = self.levels[depth]
-                first = previous.first_leaf
-                if previous.seen != previous.expected:
-                    self.flag("malformed_inner_plan")
-            self.levels[depth] = _Level(first)
+        if not _TAP_LIKE.match(body):
             return
-        plan = self.levels.setdefault(depth, _Level(first))
+        child = self.close(depth)
+        result = (_OPTIONAL_NAME if self.detailed else _RESULT).fullmatch(body)
+        if self.detailed and child and not result:
+            self._bad(child.start, "missing inner parent verdict")
+            self._prefix(child, "")
+        header = _HEADER.fullmatch(body)
+        block = child
+        if header and depth in self.levels:
+            block = self.levels.pop(depth)
+            self._check(block)
+            if self.detailed and depth > 1 and block.seen:
+                self._bad(line, "nested TAP restarted before parent verdict")
+                self._prefix(block, "")
+                block = None
+        if depth not in self.levels:
+            self.levels[depth] = (
+                _Level(block.first_leaf, block.first_parent, block.start)
+                if block
+                else _Level(len(self.subs), len(self.parents), line)
+            )
+        plan = self.levels[depth]
+        if header:
+            return
         if declaration := _PLAN.fullmatch(body):
             if plan.expected is not None:
-                self.flag("malformed_inner_plan")
+                self._bad(line, "duplicate inner plan")
+            plan.plan_line = line
             plan.expected = int(declaration[1])
             if plan.expected == 0:
                 skip = _status("ok", declaration[2] or "") == "SKIP"
                 self.flag("hidden_skip" if skip else "empty")
             return
-        if not (result := _RESULT.fullmatch(body)):
-            self.flag("malformed_inner_plan")
+        if not result:
+            self._bad(line, f"malformed inner TAP: {body[:120]}")
             return
-        kind, number, detail = result.groups()
+        kind, number, detail = result.groups("")
         plan.seen += 1
         if int(number) != plan.seen:
-            self.flag("malformed_inner_plan")
-        self._record(kind, detail, first, line)
+            self._bad(line, f"inner number {number}, expected {plan.seen}")
+        self._record(kind, detail, child, line)
 
-    def _record(self, kind: str, detail: str, first: int, line: int) -> None:
+    def _record(self, kind: str, detail: str, child: _Level | None, line: int) -> None:
         name, *comments = re.split(r"\s+#(?!\d)", detail, maxsplit=1)
         reason = comments[0].strip() if comments else ""
         if detail.startswith("#"):
-            # ksft_test_result_skip() puts the directive before the description.
+            # Legacy display uses the directive text. It isn't an audit identity.
             reason = detail[1:].strip()
             match = re.match(r"(?:SKIP|XFAIL|XPASS|ERROR|TODO)\s+(.+)", reason, re.IGNORECASE)
-            name = match[1] if match else ""
+            name = match[1] if match and not self.detailed else ""
         status = _status(kind, reason)
         if status == "SKIP":
             self.flag("hidden_skip")
         if not name or name == "-":
-            self.flag("malformed_inner_plan")
-            return
-        if first < len(self.subs):
-            for sub in self.subs[first:]:
-                sub["name"] = name.strip() + " / " + sub["name"]
-        else:
-            self.subs.append(
-                {"name": name.strip(), "status": status, "line": line, "reason": reason}
+            if not reason or not self.detailed:
+                self._bad(line, "unnamed inner result")
+            if not self.detailed:
+                return
+            name = ""
+        name = name.strip()
+        row = {"name": name, "status": status, "line": line, "reason": reason}
+        if self.detailed:
+            row.update(
+                path=[name] if name else [],
+                start=child.start if child else line,
+                raw=kind,
             )
+            if not name:
+                row["unnamed"] = True
+            if not name or _LOSS.search(detail):
+                row["ambiguous"] = True
+        if child and child.first_leaf < len(self.subs):
+            self._prefix(child, name)
+            if self.detailed:
+                self.parents.append(row)
+        else:
+            self.subs.append(row)
 
     def _coverage(self, body: str) -> None:
         if re.match(r"(?:SKIP\b|\[SKIP\])", body, re.IGNORECASE):
@@ -150,8 +222,9 @@ class _Children:
 class _Manifest:
     """Index only declared identities. Never choose between colliding aliases."""
 
-    def __init__(self, planned: list[str], issues: list[str]):
+    def __init__(self, planned: list[str], issues: list[str], detailed: bool):
         self.issues = issues
+        self.detailed = detailed
         self.planned = planned
         self.entries: dict[str, dict] = {}
         self.aliases: dict[str, set[str]] = {}
@@ -167,6 +240,8 @@ class _Manifest:
                 "subs": [],
                 "flags": [],
             }
+            if detailed:
+                self.entries[key].update(parents=[], verdicts=[], warnings=[])
             path = key.replace(":", "/", 1)
             for label in (key, path, path.rsplit("/", 1)[-1]):
                 self.aliases.setdefault(label, set()).add(key)
@@ -197,10 +272,14 @@ class _Manifest:
         if 1 <= ordinal <= len(self.planned) and self.planned[ordinal - 1] != key:
             self.issues.append(f"line {line}: unexpected entry order for {key}")
         row = self.entries[key]
+        reason = reason.strip()
+        status = _status(kind, reason)
+        if self.detailed:
+            row["verdicts"].append({"line": line, "raw": kind, "reason": reason, "status": status})
         if row["line"] is not None:
             self.issues.append(f"line {line}: duplicate verdict for {key}")
             return
-        row.update(status=_status(kind, reason.strip()), line=line, reason=reason.strip())
+        row.update(status=status, line=line, reason=reason)
         if started is None and not name.startswith("selftests:"):
             return row
         return None
@@ -209,24 +288,51 @@ class _Manifest:
         if total != len(self.planned):
             self.issues.append(f"saw {total} top results for {len(self.planned)} planned entries")
         for key, row in self.entries.items():
-            if len({sub["name"] for sub in row["subs"]}) != len(row["subs"]):
+            if self.detailed:
+                for items in (row["subs"], row["parents"]):
+                    paths = Counter(tuple(s["path"]) for s in items if not s.get("ambiguous"))
+                    for sub in items:
+                        if paths[tuple(sub["path"])] > 1:
+                            sub["ambiguous"] = True
+                ambiguous = any(s.get("ambiguous") for s in row["subs"])
+            else:
+                ambiguous = len({sub["name"] for sub in row["subs"]}) != len(row["subs"])
+            if ambiguous:
                 row["flags"].append("ambiguous_subtests")
+            if self.detailed and len(row["verdicts"]) > 1:
+                row["flags"].append("ambiguous_top")
+                row["ambiguous_top"] = [v["line"] for v in row["verdicts"]]
+                row.update(status="NO_RESULT", line=None, reason="")
+                continue
             if row["status"] == "SKIP" and "hidden_skip" in row["flags"]:
                 row["flags"].remove("hidden_skip")
             if row["line"] is None:
-                self.issues.append(f"missing verdict for {key}: {row['status']}")
+                where = f"line {row['start']}: " if self.detailed and row["start"] else ""
+                self.issues.append(f"{where}missing verdict for {key}: {row['status']}")
         return {"entries": self.entries, "issues": self.issues}
 
 
-def parse(lines: Iterable[str], planned: list[str], *, done: str | None = None) -> dict:
+def parse(
+    lines: Iterable[str],
+    planned: list[str],
+    *,
+    done: str | None = None,
+    detailed: bool = False,
+) -> dict:
     """Read decoded serial lines once, in order, without changing the evidence.
 
     Every planned ID is returned, including interrupted and never-started entries.
     Top-level integrity problems go to issues. Nested coverage and plan warnings
     are entry flags, not substitutes for a runner verdict. Lines are 1-based.
+
+    Detailed entries include line-specific warnings, all top verdicts, and
+    intermediate parents separate from subs. Match only non-ambiguous paths,
+    never display names. start..line is the observed block through its verdict;
+    raw is the TAP token before applying directives. ambiguous_top lists all
+    conflicting lines; such entries have no selected verdict.
     """
     issues: list[str] = []
-    manifest = _Manifest(planned, issues)
+    manifest = _Manifest(planned, issues, detailed)
     active = None  # None: no start; empty string: unknown or ambiguous start.
     children = None
     previous = None
@@ -252,6 +358,8 @@ def parse(lines: Iterable[str], planned: list[str], *, done: str | None = None) 
         previous = None
         if _LOSS.search(text):
             issues.append(f"line {line}: omitted or truncated output")
+            if detailed and children:
+                children.loss(line)
         start = re.match(r"#\s*(selftests:.*)", text)
         version = _HEADER.fullmatch(text)
         if children and (start or version):
