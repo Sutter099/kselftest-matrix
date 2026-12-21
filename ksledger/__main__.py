@@ -23,23 +23,37 @@ def parser():
         p.add_argument("--changes", type=Path, help="exact patch, build recipe or environment diff")
         p.add_argument("--inventory", type=Path, help="installed kselftest-list.txt")
         p.add_argument(
-            "--select", action="append", help="exact collection or collection:entry; repeatable"
+            "--select",
+            action="append",
+            help="exact collection or collection:entry; repeatable",
         )
         p.add_argument(
-            "--asset", action="append", default=[], metavar="NAME=PATH", help="hash a local input"
+            "--asset",
+            action="append",
+            default=[],
+            metavar="NAME=PATH",
+            help="hash a local input",
         )
         if op == "ingest":
             p.add_argument("--serial", required=True, type=Path)
         else:
             p.add_argument("--timeout", type=int, default=3600)
+    p = sub.add_parser("recipe", help="archive a trusted runner invocation after --")
+    p.add_argument("spec", type=Path)
+    p.add_argument("--timeout", type=int, default=3600)
     p = sub.add_parser("annotate")
     p.add_argument("note", type=Path)
     p = sub.add_parser("verify")
+    p.add_argument("--baseline", help="verify a fixed-cohort audit instead of the legacy site")
     p.add_argument(
-        "--site", type=Path, help="verify an exported directory instead of the current snapshot"
+        "--site",
+        type=Path,
+        help="verify an exported directory instead of the current snapshot",
     )
     p.add_argument("--head", help="compare against a separately trusted receipt")
     sub.add_parser("build")
+    p = sub.add_parser("report", help="rebuild fixed-cohort audit from sealed runs")
+    p.add_argument("--baseline", required=True)
     p = sub.add_parser("diff")
     p.add_argument("before")
     p.add_argument("after")
@@ -53,7 +67,8 @@ def parser():
     p = sub.add_parser("audit")
     p.add_argument("run")
     p = sub.add_parser(
-        "collection", help="history of a single collection and its registered comparisons"
+        "collection",
+        help="history of a single collection and its registered comparisons",
     )
     p.add_argument("name")
     p = sub.add_parser("history")
@@ -149,15 +164,24 @@ def main(argv):
         tail, argv = argv[pivot + 1 :], argv[:pivot]
     args = parser().parse_args(argv)
     root, op = args.root.resolve(), args.op
+    if op == "recipe":
+        from . import recipe
+
+        run = recipe.run(root, args.spec, tail, args.timeout)
+        rc = 0 if run["complete"] else 2
+        return dict(brief(run), execution_status=run["execution_status"]), rc
     store.check(bool(tail) == (op == "capture"), "only capture requires a command after --")
     if op == "annotate":
         note = store.annotate(root, store.read(args.note))
         report.publish(root)
         return note, 0
     if op == "verify":
-        result = report.verify(root, args.site)
+        result = report.verify(root, args.site, baseline=args.baseline)
         store.check(args.head is None or args.head == result["head"], "receipt mismatch")
         return result, 0
+    if op == "report":
+        site = report.publish(root, baseline=args.baseline)
+        return {"site": str(site), "baseline": args.baseline}, 0
     if op == "build":
         return {"site": str(report.publish(root))}, 0
     spec = None

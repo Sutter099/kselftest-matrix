@@ -1,0 +1,197 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from examples.fixture import fixture
+from ksledger import store
+
+
+class CampaignTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        fixture(self.root)
+        self.site = self.root / "history"
+
+    def cli(self, baseline="A", seed="0", rc=0):
+        out = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-S",
+                "-m",
+                "ksledger",
+                "--root",
+                str(self.root),
+                "report",
+                "--baseline",
+                baseline,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env={"PYTHONHASHSEED": seed, "LC_ALL": "C.UTF-8"},
+        )
+        self.assertEqual(out.returncode, rc, out.stdout + out.stderr)
+
+    def test_recipe_metadata(self):
+        m = store.read(self.root / "runs/B/manifest.json")
+        self.assertEqual(m["actual"]["verdict_entries"], ["riscv:vector"])
+        self.assertEqual(m["requested_scope"], "riscv")
+        self.assertEqual(
+            store.read(self.root / "runs/D/manifest.json")["actual"]["verdict_entries"],
+            [],
+        )
+
+    def test_fixed_baseline(self):
+        self.cli()
+        o = store.read(self.site / "overview.json")
+        self.assertEqual(o["trend"], ["A", "C"])
+        self.assertEqual((o["latest_attempt"], o["latest_comparable"]), ("D", "C"))
+        self.assertEqual(o["denominator"], 3)
+        self.assertEqual(o["delta_pp"], 33.33)
+        self.assertEqual(o["runs"]["B"]["counts"], {"PASS": 1, "OUT_OF_SCOPE": 2})
+        self.assertEqual(o["runs"]["D"]["missing"], 1)
+        self.assertEqual(o["runs"]["D"]["execution_status"], "build_failed")
+        self.assertEqual(o["summary"]["recovered"], ["riscv:vector"])
+        self.assertEqual(
+            o["runs"]["B"]["local_gains"],
+            ["riscv:vector", "riscv:vector/registers/initial"],
+        )
+        self.assertFalse((self.site / "diffs/C/D/diff.json").exists())
+        d = store.read(self.site / "diffs/A/C/diff.json")
+        self.assertEqual((d["base_run"], d["head_run"]), ("A", "C"))
+        self.assertEqual(d["config_diff"], ["CONFIG_V: n → y"])
+        sub = d["changes"][1]
+        self.assertEqual(sub["before"]["reason"], "SKIP unavailable")
+        self.assertEqual(sub["after"]["evidence"]["end"], 7)
+        self.assertEqual(sub["case_id"], "riscv:vector/registers/initial")
+        self.assertEqual(sub["kind"], "coverage")
+        self.cli("B", rc=1)
+        self.cli("D", rc=1)
+        self.cli("missing", rc=1)
+        self.assertEqual(store.read(self.site / "overview.json"), o)
+
+    def test_rebuild_and_links(self):
+        from ksledger.report import key
+
+        def hashes(folder):
+            return {
+                p.relative_to(folder): store.digest(p) for p in folder.rglob("*") if p.is_file()
+            }
+
+        sealed = hashes(self.root / "runs")
+        self.cli()
+        first = hashes(self.site)
+        chart = (self.site / "trend.svg").read_text()
+        self.assertIn('href="run-C.html"', chart)
+        self.assertNotIn('href="run-B.html"', chart)
+        self.assertIn(chart, (self.site / "index.html").read_text())
+        cid = "riscv:vector/registers/initial"
+        case = "case-" + key(cid) + ".html"
+        page = (self.site / case).read_text()
+        self.assertIn("run-C.html#", page)
+        self.assertIn("evidence/A/lines/1.html#L7", page)
+        self.assertIn("evidence/C/lines/1.html#L7", page)
+        self.assertIn("UNOBSERVED", page)
+        run = (self.site / "run-C.html").read_text()
+        self.assertIn(case, run)
+        self.assertIn("CONFIG_V: n → y", run)
+        self.assertIn("build_failed", (self.site / "run-D.html").read_text())
+        self.cli(seed="42")
+        self.assertEqual(hashes(self.site), first)
+        self.assertEqual(hashes(self.root / "runs"), sealed)
+
+    def test_incompatible_and_partial_attempts(self):
+        from examples.fixture import FULL
+        from ksledger import recipe
+        from ksledger.report import key
+
+        path = self.root / "x.json"
+        source = self.root / "runs/A"
+        spec = store.read(source / "recipe.json")
+        spec["paths"] = {
+            "kernel": "runs/A/config.txt",
+            "ramdisk": "runs/A/config.txt",
+            "config": "runs/A/config.txt",
+            "tests": "bundle",
+            "inventory": "runs/A/kselftest-list.txt",
+        }
+        spec.update(
+            compare_to="A",
+            change={"kind": "reverted", "title": "Revert <tag>", "what": "test", "why": "check"},
+        )
+        for k, platform, tap in [
+            ("other", "board", FULL),
+            ("cut", "rv64 · synthetic", FULL.split("ok 2 selftests")[0]),
+            ("changed", "rv64 · synthetic", FULL),
+            (
+                "skip",
+                "rv64 · synthetic",
+                "1..3\nok 1 selftests: riscv: vector # SKIP missing\nnot ok 2 selftests: mm: alloc # exit 1\nok 3 selftests: mm: map # SKIP unsupported\n# KSELFTEST-DONE\n",
+            ),
+        ]:
+            (self.root / "bundle").write_text("different" if k == "changed" else "fixture tests")
+            spec.update(id=k, platform=platform)
+            store.save(path, spec)
+            recipe.run(self.root, path, [sys.executable, "-c", f"print({tap!r},end='')"], 5)
+        self.cli()
+        o = store.read(self.site / "overview.json")
+        self.assertEqual(o["trend"], ["A", "C", "skip"])
+        self.assertIn("platform", o["runs"]["other"]["excluded"])
+        self.assertIn("test_definition", o["runs"]["changed"]["excluded"])
+        self.assertEqual(o["runs"]["cut"]["missing"], 2)
+        self.assertEqual(o["summary"]["regression_candidate"], ["mm:alloc"])
+        self.assertEqual(o["summary"]["now_skipped"], ["riscv:vector"])
+        self.assertEqual(o["runs"]["B"]["confirmed_by"]["riscv:vector"], "C")
+        page = (self.site / ("case-" + key("riscv:vector/registers/initial") + ".html")).read_text()
+        self.assertIn("UNOBSERVED", page.split('href="run-skip.html"')[-1])
+        self.assertNotIn("<tag>", page)
+        self.assertIn('href="run-C.html#vs-A"', page)
+        self.assertNotIn(
+            "possible_rename_unpaired", store.read(self.site / "diffs/A/cut/diff.json")["warnings"]
+        )
+
+    def test_verify_published_history(self):
+        self.cli()
+
+        def verify():
+            return subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "ksledger",
+                    "--root",
+                    str(self.root),
+                    "verify",
+                    "--baseline",
+                    "A",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        p = verify()
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        (self.site / "trend.svg").write_text("edited")
+        self.assertIn("trend.svg", verify().stdout)
+
+    def test_change_index_and_manifest_contract(self):
+        from ksledger.__main__ import main
+
+        diff, rc = main(["--root", str(self.root), "diff", "A", "C"])
+        assert isinstance(diff, dict)
+        self.assertEqual((rc, diff["base_run"], diff["head_run"]), (0, "A", "C"))
+        self.cli()
+        page = (self.site / "run-C.html").read_text()
+        self.assertIn('href="evidence/A/config.txt"', page)
+        self.assertIn('href="evidence/C/config.txt"', page)
+        self.assertIn('href="run-C.html"', (self.site / "run-B.html").read_text())
+        self.assertEqual(
+            store.read(self.site / "diffs/A/B/diff.json")["changes"][0]["case_id"], "mm:alloc"
+        )

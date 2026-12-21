@@ -90,7 +90,8 @@ def evidence(source, dest, r):
         if lines:
             line_page(pages, number, lines, r["id"], False)
     store.check(
-        store.digest(dest / "serial.txt") == r["actual_serial_sha256"], "serial export mismatch"
+        store.digest(dest / "serial.txt") == r["actual_serial_sha256"],
+        "serial export mismatch",
     )
 
 
@@ -506,17 +507,29 @@ def build(root, site):
     return data
 
 
-def publish(root):
+def snapshot(root, dest, baseline):
+    if baseline is None:
+        return build(root, dest)
+    from . import campaign
+
+    return campaign.build(root, dest, baseline=baseline)
+
+
+def publish(root, *, baseline=None):
     with store.lock(root):
-        latest = root / "site"
-        store.check(not latest.exists() or latest.is_symlink(), "site must be managed by ksledger")
+        name = "history" if baseline is not None else "site"
+        latest = root / name
+        store.check(
+            not latest.exists() or latest.is_symlink(),
+            "site must be managed by ksledger",
+        )
         versions = root / ".reports"
         versions.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=versions) as tmp:
             stage = Path(tmp) / "site"
             stage.mkdir()
-            build(root, stage)
-            dest = versions / ("snapshot-" + Path(tmp).name)
+            snapshot(root, stage, baseline)
+            dest = versions / (name + "-snapshot-" + Path(tmp).name)
             stage.rename(dest)
             tmp_link = Path(tmp) / "next"
             tmp_link.symlink_to(dest.relative_to(root))
@@ -525,18 +538,18 @@ def publish(root):
             if (
                 old
                 and old.parent == versions.resolve()
-                and old.name.startswith("snapshot-")
+                and old.name.startswith(name + "-snapshot-")
                 and old.is_dir()
             ):
                 shutil.rmtree(old)
     return latest
 
 
-def verify(root, target=None):
+def verify(root, target=None, *, baseline=None):
     with store.lock(root, exclusive=False), tempfile.TemporaryDirectory() as tmp:
         expected = Path(tmp)
-        data = build(root, expected)
-        site = target or root / "site"
+        data = snapshot(root, expected, baseline)
+        site = target or root / ("history" if baseline is not None else "site")
 
         def files(directory):
             return {p.relative_to(directory) for p in directory.rglob("*") if p.is_file()}

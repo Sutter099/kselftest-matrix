@@ -128,6 +128,8 @@ def compare(base, head) -> dict:
     return dict(
         base=base["id"],
         head=head["id"],
+        base_run=base["id"],
+        head_run=head["id"],
         paired=len(shared),
         paired_subs=len(unique),
         matched_counts=[counts(items[k] for k in shared) for items in (a, b)],

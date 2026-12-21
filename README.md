@@ -4,6 +4,81 @@
 not from the previous dashboard. The [historical matrix](KSELFTEST_DASHBOARD.md)
 remains a separate report; its numbers are not imported as observations.
 
+## Fixed-baseline audit
+
+Linux, Python 3.11+, standard library. From this checkout, rebuild an existing
+archive **without** running a guest, an agent, or any command in a manifest:
+
+```sh
+python3 -B -m ksledger --root ledger report --baseline A
+```
+
+Open `ledger/history/index.html` directly. `history/` is an atomically replaced
+snapshot, separate from the original `build` dashboard in `site/`. To try the
+whole flow offline, use a fresh path. These four attempts are **synthetic**:
+full A, collection B, full C derived from B but compared to A, failed build D.
+
+```sh
+python3 -B examples/fixture.py ledger/demo
+python3 -B -m ksledger --root ledger/demo report --baseline A
+python3 -B -m ksledger --root ledger/demo verify --baseline A
+```
+
+[Recipe and adapter contract](docs/recipe.md) explains the existing guest
+runner interface, required artifacts, config requests and failure handling.
+A CI job can persist `runs/` and optional `reviews/`, pin its receipt separately,
+then publish the dereferenced `history/` directory as a private artifact:
+
+```sh
+set -eu
+rc=0
+python3 -B -m ksledger --root ledger recipe "$RECIPE" --timeout 3600 -- "$ADAPTER" || rc=$?
+case "$rc" in 0|2) ;; *) exit "$rc" ;; esac
+python3 -B -S -m ksledger --root ledger report --baseline "$BASELINE"
+python3 -B -S -m ksledger --root ledger verify --baseline "$BASELINE"
+exit "$rc"
+```
+
+Upload artifacts even on failure. A successful capture means completeness,
+not passing tests. `verify --baseline A --site PATH --head RECEIPT` compares a
+published copy byte-for-byte with a fresh replay and checks the archive head.
+The head is a checksum, not authentication. Review raw logs, patches, recipes,
+paths and configs for sensitive data before sharing. No automatic redaction.
+
+### Audit data contract
+
+- `overview.json` fixes the baseline's **installed registration IDs** as the
+  denominator. A complete full baseline is required. In append order starting
+  there, only complete full attempts matching platform, profile, suite identity
+  and exact inventory enter `trend`. SKIP, TIMEOUT and other observed statuses
+  stay in the denominator. Missing verdicts never shrink it; gaps exclude a
+  whole point. Inner plan warnings are visible but do not replace the official
+  entry verdict. Percentages never mix entries and nested results. `trend.svg`
+  and its clickable inline copy are rendered from the saved overview.
+- `runs/ID/results.json` is derived in the **site**, never in the archive.
+  It records actual observations, fixed entries and 1-based source ranges.
+  `OUT_OF_SCOPE` means not selected in a targeted run. `UNOBSERVED` means no
+  usable verdict, including a silent child under a skipped parent. No guessing
+  that a binary was absent. `AMBIGUOUS` retains individual observations without
+  pairing them. Catalog paths absent in a given run are resolved by the same
+  scope rule for both views. Unchanged cases have full history.
+- `diffs/BASE/HEAD/diff.json` is the shared index for run and case links. Only
+  registered comparisons and the explicit baseline-to-latest summary are built.
+  Each row carries both run IDs, both observations, a reference and comparability.
+  `config_diff` is null for unavailable evidence. Case IDs use exact collection,
+  percent-encoded program and path components. Ordinals are not keys. Changed
+  definitions are not evidence of recovery; keep suite identifiers honest.
+- `local_gains` lists comparable targeted transitions to PASS. `pending` means
+  no matching PASS at the same level in a comparable full **descendant** via
+  `parent_run_id`; `confirmed_by` identifies the first such observation, not
+  proof of patch causality. No ancestry is inferred for legacy archives.
+- Supported: numbered kselftest TAP with registration labels, prefixed nested
+  TAP/KTAP and the known duration-block wrapper. Unknown framing, unprefixed
+  nested suites, interleaved or torn serial lines, suppressed output, dynamic
+  names, duplicates and renames cannot be reliably reconstructed. Inspect
+  issues, flags, missing paths and the original lines. Do not infer hidden
+  children from totals. Never treat a coverage unlock as a kernel fix.
+
 ## Read an archive
 
 Linux, Python 3.11+, standard library only. Run from the repository root. The
