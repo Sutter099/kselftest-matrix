@@ -12,6 +12,23 @@ VERIFIER = REPO_ROOT / "tools" / "verify_integrity.py"
 
 
 class TestVerifyIntegrity(unittest.TestCase):
+    def test_serial_html_line_anchor(self):
+        import tempfile
+        from unittest.mock import patch
+        if __package__:
+            from . import verify_integrity as verifier
+        else:
+            import verify_integrity as verifier
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(verifier, "REPO_ROOT", Path(tmp)):
+            root = Path(tmp)
+            (root / "1.html").write_text('<div id="L7">&lt;div id="L8"&gt;</div>')
+            source = root / "entry.md"
+            source.write_text("[observed](1.html#L7)")
+            self.assertEqual(verifier.check_markdown_links(), [])
+            source.write_text("[escaped](1.html#L8) [wrong case](1.html#l7)")
+            self.assertEqual(len(verifier.check_markdown_links()), 2)
+
     def test_baseline_passes(self):
         """Baseline repository must pass all integrity checks with exit code 0."""
         res = subprocess.run([sys.executable, str(VERIFIER)], capture_output=True, text=True)

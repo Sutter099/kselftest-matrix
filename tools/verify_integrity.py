@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -54,9 +55,23 @@ def extract_anchors_from_content(content: str) -> set[str]:
     return anchors
 
 
+class HTMLAnchors(HTMLParser):
+    """Read real element IDs, never escaped markup from a serial line."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids: set[str] = set()
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key == "id" and value:
+                self.ids.add(value)
+
+
 def check_markdown_links() -> list[str]:
     """Verify that all relative markdown links and anchors resolve cleanly with exact matching."""
     errors = []
+    anchors: dict[Path, set[str]] = {}
     md_files = list(REPO_ROOT.rglob("*.md"))
     link_pattern = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 
@@ -83,10 +98,17 @@ def check_markdown_links() -> list[str]:
                 continue
 
             if anchor:
-                target_content = target_file.read_text(encoding="utf-8")
-                valid_anchors = extract_anchors_from_content(target_content)
+                if target_file not in anchors:
+                    target_content = target_file.read_text(encoding="utf-8")
+                    if target_file.suffix.lower() == ".html":
+                        parser = HTMLAnchors()
+                        parser.feed(target_content)
+                        parser.close()
+                        anchors[target_file] = parser.ids
+                    else:
+                        anchors[target_file] = extract_anchors_from_content(target_content)
 
-                if anchor not in valid_anchors:
+                if anchor not in anchors[target_file]:
                     errors.append(
                         f"[{md_file.relative_to(REPO_ROOT)}] Exact case-sensitive anchor '#{anchor}' not found in {target_file.relative_to(REPO_ROOT)}"
                     )
