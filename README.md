@@ -4,6 +4,8 @@
 not from the previous dashboard. The [historical matrix](KSELFTEST_DASHBOARD.md)
 remains a separate report; its numbers are not imported as observations.
 
+[RV64 QEMU results by collection](experiments/rv64-6af40ed0/SUMMARY.md) · [Rebuild the real audit](experiments/rv64-6af40ed0/README.md)
+
 ## Fixed-baseline audit
 
 Linux, Python 3.11+, standard library. From this checkout, rebuild an existing
