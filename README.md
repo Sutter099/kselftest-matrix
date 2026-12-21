@@ -1,0 +1,169 @@
+# kselftest-matrix
+
+`ksledger` records one experiment per ID. It parses verdicts from raw serial bytes,
+not from the previous dashboard. The [historical matrix](KSELFTEST_DASHBOARD.md)
+remains a separate report; its numbers are not imported as observations.
+
+## Read an archive
+
+Linux, Python 3.11+, standard library only. Run from the repository root. The
+portable example includes a `ledger/` archive; a source checkout starts empty.
+Pass `--root /path/to/archive` **before** the subcommand to change the default.
+
+```sh
+python3 -m ksledger build
+python3 -m ksledger verify
+python3 -m ksledger list
+python3 -m ksledger diff A B
+python3 -m ksledger audit B
+python3 -m ksledger history riscv:v_initval --sub global.v_initval
+python3 -m ksledger env 7.4 --manifest-only
+```
+
+Open `ledger/site/index.html` locally. Select a collection, entry, then subtest.
+Each observed verdict links to its raw line. Compare any two runs, or follow the
+registered `base` for an intervention. `env` matches an exact run ID first, then
+all version prefixes; `--manifest-only` checks only the matched manifest against
+its receipt and avoids decompressing logs. Omit it to replay the archive.
+
+The default view is the last **archived**, complete `full` run on the `default`
+profile, not a union of the best results. Keep independent platforms/campaigns
+in separate roots. Full means all installed registrations, not all upstream
+tests. Keep the original inventory even for targeted runs. Do not silently
+shrink an inventory to clear failures. Completion is separate from success.
+
+## Record a run
+
+Use a disposable guest. `capture` runs the explicit argv after `--` without a
+shell; it does not sandbox that program. Never invoke a guest test suite directly
+on the host. The collector must emit the complete serial stream on stdout;
+stderr is included. Use `ingest` on an existing unedited capture instead.
+
+Minimal `run.json` for a fresh baseline, with artifact hashes supplied below.
+Replace the platform, build and source identities with actual values. Include
+`env.command` as an argv array and an ISO 8601 `at` with zone for historical
+imports. For live captures the CLI records time, argv, cwd and timeout.
+
+```json
+{
+  "id": "r001", "scope": "full", "profile": "default",
+  "platform": "riscv64 / QEMU virt", "version": "<kernel revision>",
+  "bind_guest": true,
+  "env": {"toolchain": "<compiler, linker and rootfs build IDs>"},
+  "change": {"kind": "baseline", "title": "Stock run",
+             "what": "Unmodified installed package", "why": "Establish the reference"}
+}
+```
+
+```sh
+python3 -m ksledger capture run.json --inventory kselftest-list.txt \
+  --config final.config --asset kernel=Image --asset ramdisk=initrd.gz \
+  --asset tests=test.sha256 --asset firmware=opensbi.bin --timeout 3600 \
+  -- ./boot-isolated-guest
+```
+
+`./boot-isolated-guest` denotes your own trusted foreground adapter. Hash the
+files actually loaded. Keep large immutable images, source trees and toolchains
+in an external artifact store with stable locators in `env`; hashes do not
+replace them. `test.sha256` should cover the installed runner, helpers, tests
+and list. Record modifications as a patch or recipe with `--changes FILE`.
+
+### Guest contract
+
+Use the official runner in direct stdout mode. In a guest with procfs mounted,
+`CONFIG_IKCONFIG_PROC=y` and a verified test installation, emit the following
+around the actual command. Fail closed if prerequisites or checksums fail.
+
+```sh
+set -eu
+cd /ksft
+sha256sum -c /test.sha256
+zcat /proc/config.gz > /tmp/guest.config
+printf 'IKCONFIG_SHA256 '
+sha256sum /tmp/guest.config
+printf 'INSTALLED_BEGIN\n'
+./run_kselftest.sh -l
+printf 'INSTALLED_END\n'
+rc=0
+./run_kselftest.sh "$@" </dev/null || rc=$?
+printf 'KSELFTEST-RC=%d\n# KSELFTEST-DONE\n' "$rc"
+```
+
+For a subset pass `-c riscv` or `-t riscv:v_initval` to the **guest runner**.
+Use `scope: targeted` and corresponding `--select riscv` or `--select
+riscv:v_initval` on the collector. Repeat `--select` for more entries. It
+sets the expected plan in inventory order, never edits the guest command.
+Set `profile` to a distinct name for an alternate build. Specify a real `base`,
+with these example fields for a configuration experiment:
+
+```json
+{
+  "id": "r002", "base": "r001", "scope": "targeted", "profile": "vector",
+  "requires": {"CONFIG_RISCV_ISA_V": "y"},
+  "config_reasons": {"CONFIG_RISCV_ISA_V": "Enable kernel vector state support; CPU V is also required"},
+  "change": {
+    "kind": "config", "title": "Vector support", "what": "Request CONFIG_RISCV_ISA_V=y",
+    "why": "Check whether the feature gate opens on the same V-capable CPU",
+    "targets": ["riscv:v_initval"],
+    "explanation": {"riscv:v_initval": "Expect the initial vector state check to execute rather than skip"}
+  }
+}
+```
+
+Merge these fields into the new spec and update the version and environment.
+For offline import with a populated spec:
+
+```sh
+python3 -m ksledger ingest run.json --config final.config --inventory kselftest-list.txt --serial serial.txt
+```
+
+The guest digest must match the exact supplied config bytes. Without guest
+binding, omit `bind_guest` and disclose the limitation. If a wrapper already
+emits a different unique terminal line, set `done` to that line. Never append
+one to an old capture. Top verdicts, order, plan and end marker must agree.
+No general decoding of private framed transports or `-p` side logs is implied.
+Nested output must reach serial. Truncated, unstarted and unobserved are not SKIP.
+
+Exit 0 on a complete recording, even with test failures; 2 on an archived
+incomplete recording, including failed capture preflight; 1 on processing
+errors. Argument errors also use argparse exit 2; check the JSON run ID. If a
+publish is interrupted, inspect `list` and run `build`; do not reuse an ID.
+
+## Evidence and comparison
+
+- `runs/ID/`: exact `serial.txt.gz`, `config.txt`, `manifest.json`, `changes.txt`
+  and hash-linked `seal.json`. `reviews/` contains separately sealed citations.
+  `annotate NOTE.json` appends a citation without changing a result.
+- `site/`: regenerated HTML, Markdown, CSV, JSON and plain text evidence.
+  `README.md` is the Markdown index; `diff-ID.md` compares with the registered
+  base. The HTML embeds the observation index, not the serial logs. Raw line
+  links open pages of 1,000 lines. Full exports also include uncompressed logs;
+  publish only to trusted readers. Avoid copying `site` as a symlink.
+- Entry identity is the exact installed `collection:entry`. Subtest identity
+  is its full observed name within that entry. Sequence numbers are local.
+  Only unique names with observations on both sides can flip. Review renames,
+  duplicates, partial plans, changed diagnostics and flags separately. Visible
+  leaf verdicts are not added to entry counts; do not infer missing assertions.
+- `audit ID` lists paired flips with and without cited target-run observations,
+  unresolved config deltas and coverage flags. `diff` includes one-sided rows.
+  `SKIP → PASS` is coverage, `FAIL → SKIP` is not recovery. No heuristic proves
+  causation. A changed package can change the meaning of the same name.
+- `verify` checks receipts, reparses all logs, re-renders and compares file sets
+  and bytes. `verify --site DIR` checks a copied export. Save `head` separately
+  and use `verify --head DIGEST` to detect tail deletion or replacement. This is
+  not a signature. Pin the tool revision too; `ledger.json` records processor
+  hashes. A deliberate parser change requires rebuilding the derived snapshot.
+- Writes are serialized with a local file lock, including capture. Publish uses
+  a symlink swap. Use local Linux storage for the archive. Replays and full
+  exports are linear in raw bytes plus report generation; the offline index
+  grows with observations. Split large campaigns by platform or release.
+
+## Checks
+
+```sh
+python3 -B -m unittest discover -q
+python3 -B -m unittest discover -s tools -q
+python3 -B tools/verify_integrity.py
+```
+
+The last two commands check the original knowledge base, not serial evidence.
