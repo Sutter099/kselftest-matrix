@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>kselftest · 测试证据台</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+:root{--edge:#e0e6eb;--sub:#576a7c;--link:#135eb4;--tint:#edf5ff;--code:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace}
+body{margin:0;background:#f4f7fa;color:#162f44;font:14px/1.6 system-ui,'PingFang SC','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+header{background:#102b40;color:white}
+.wrap{width:min(1160px,94%);margin:auto}
+header .wrap,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header .wrap{gap:40px}
+header strong{display:flex;align-items:center;gap:10px;font-size:18px}
+nav{gap:24px}
+a{color:var(--link);text-decoration:none;font-weight:550}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+nav a{color:#bccddc;padding:18px 0 15px;border-bottom:3px solid transparent}
+nav a:hover,nav [aria-current]{color:white;border-color:#54e3c3;text-decoration:none}
+main.wrap{padding:26px 0 72px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(22px,3vw,29px);letter-spacing:-.025em;line-height:1.35}
+h2{font-size:17px}
+small,.muted,footer{color:var(--sub);font-size:13px}
+code,.mono{font:14px/1.55 var(--code);white-space:pre-wrap}
+h1.mono{font-weight:700;font-size:clamp(21px,3vw,28px)}
+.delta{grid-template-columns:1.6fr 1fr 1fr}
+.test{grid-template-columns:2fr 110px 1.5fr 80px}
+.hist{grid-template-columns:1.3fr 1fr 2fr auto}
+.kv{grid-template-columns:1fr 2.5fr}
+.text{white-space:pre-wrap}
+.stack>*+*{margin-top:8px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pair>div+div{border-left:1px solid var(--edge);padding-left:16px}
+@media(max-width:660px){.pair{grid-template-columns:1fr;gap:10px}.pair>div+div{border-left:none;border-top:1px solid var(--edge);padding:10px 0 0}}
+summary{cursor:pointer;font-weight:600;color:var(--link)}
+@media(max-width:660px){.delta{grid-template-columns:1fr 1fr}.delta>:first-child{grid-column:1/-1}.delta.label>:first-child{display:none}.test,.hist{grid-template-columns:1fr auto}.test.label,.hist.label{display:none}.kv{grid-template-columns:1fr;gap:3px}.hist>:nth-child(2n),.test>:nth-child(2n){justify-self:end}}
+input,select,.btn{font:inherit;color:inherit;border:1px solid #c8d4df;border-radius:8px;background:white;padding:7px 11px;max-width:100%}
+select,.btn{cursor:pointer;max-width:min(100%,340px)}
+.btn:hover,select:hover{background:var(--tint);text-decoration:none;border-color:#96b5d4}
+:focus-visible{outline:3px solid #4698ef;outline-offset:2px}
+.fill{flex:1 1 200px}
+.between{justify-content:space-between}
+.head{margin-bottom:7px}
+.tag{font-size:12px;font-weight:650;display:inline-block;border-radius:5px;padding:2px 7px;color:var(--ink,#465871);background:var(--bg,#edf1f6)}
+.PASS{--ink:#087553;--bg:#dcf7ed;--bar:#21ae85}
+.FAIL,.ERROR{--ink:#b72742;--bg:#ffe7eb;--bar:#e75870}
+.SKIP,.TIMEOUT{--ink:#8e5803;--bg:#fff0ce;--bar:#eba931}
+.other,.ERROR,.TIMEOUT,.XPASS{--ink:#654ab3;--bg:#eee9ff;--bar:#9383cb}
+.info{--ink:#16569c;--bg:#deecff}
+.box{background:white;border-radius:13px;border:1px solid var(--edge);box-shadow:0 3px 5px #102b4004;margin-top:18px}
+.pad{padding:17px 20px}
+.warn{background:#fff6df;border:1px solid #efdba8;border-radius:9px;padding:10px 14px;margin-top:10px;color:#78501b;white-space:pre-wrap}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);padding:19px 0 16px}
+.stats a{color:var(--ink,inherit);padding:0 12%;border-left:1px solid var(--edge);font-size:13px}
+.stats a:first-child{border:0}
+.stats b{font:700 clamp(21px,3vw,32px)/1.3 var(--code);display:block;margin-top:4px}
+.bar{display:flex;gap:2px;background:#edf1f4;height:7px;overflow:hidden;border-radius:6px}
+.bar i{background:var(--bar)}
+.box>.bar{height:9px;margin:0 2.4% 18px}
+.strip{border-top:1px solid var(--edge);padding:10px 20px}
+.grid{display:grid;align-items:center;gap:14px;padding:11px 20px;border-top:1px solid #e9eef3}
+.grid:hover{background:#f8fbff}
+.coll{grid-template-columns:2fr 1.6fr repeat(5,.6fr);text-align:right}
+.coll>:first-child{text-align:left}
+.label,.label:hover{color:var(--sub);font-size:12px;font-weight:600;background:#f6f9fb;padding-block:9px}
+.num{color:var(--ink,#1f374e);font:600 14px var(--code)}
+.zero{color:#8a99a8;font-weight:400}
+.empty{padding:36px 16px;text-align:center;color:var(--sub)}
+footer{margin-top:22px;text-align:center}
+@media(max-width:800px){header .wrap{padding-top:14px;gap:4px;display:block}nav{gap:0;justify-content:space-between;font-size:13px}nav a{padding:12px 0 9px}main.wrap{padding-top:18px}.pad,.strip,.grid{padding:12px}.grid,.row{gap:8px}.coll{grid-template-columns:1.7fr repeat(5,minmax(34px,.65fr));gap:4px;padding-inline:9px}.coll>:nth-child(2){display:none}.coll .mono,.num{font-size:12px}.stats{padding:12px 0}.stats a{font-size:11px;padding:0 8%}.box>.bar{margin-bottom:12px}.box{margin-top:13px}.strip{font-size:13px}}
+@media(max-width:520px){.stats span{display:none}.stats b{font-size:19px}.coll{font-size:11px}.fill,input{flex-basis:100%}select{max-width:100%}input,select{font-size:16px}.tag{padding:2px 5px}}
+</style>
+<header><div class="wrap">
+<strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#56dfc0" rx="8"/><path d="M5 17h5l4-10 5 18 3-8h5" stroke="#102b40" stroke-width="2.7" stroke-linejoin="round" fill="none"/></svg>kselftest · 测试证据台</strong>
+<nav></nav></div></header>
+<main class="wrap"><noscript>请启用 JavaScript 查看本地测试记录。</noscript></main>
+<script id="ledger" type="application/json">__LEDGER_JSON__</script>
+<script>
+'use strict';
+const {current,runs,head,processor}=JSON.parse(document.querySelector('#ledger').textContent);
+const byId=new Map(runs.map(r=>[r.id,r])),recent=runs.slice().reverse();
+const main=document.querySelector('main'),nav=document.querySelector('nav');
+const tabs={home:'总览',list:'测试入口',history:'轮次历史',diff:'两轮对比',env:'环境证据'};
+const states='PASS FAIL SKIP TIMEOUT XFAIL XPASS ERROR NO_RESULT NOT_STARTED CONFIG_UNMET'.split(' ');
+const groups=['PASS','FAIL','SKIP','other'], labels=['通过','失败','跳过','其他'];
+const collection=id=>id.split(':',1)[0],scope=r=>r.scope==='full'?'全量':'专项';
+const get=(obj,k)=>Object.hasOwn(obj,k)?obj[k]:undefined;
+let r,v,p;
+function el(type,cls,...parts){
+ const node=document.createElement(type);
+ if(cls)node.className=cls;
+ for(const part of parts.flat())if(part!=null&&part!==false)node.append(part);
+ return node;
+}
+const div=(cls,...x)=>el('div',cls,...x), row=(...x)=>div('row',...x), box=(...x)=>div('box pad',...x);
+const title=x=>el('h2','',x),tag=(x,c='')=>el('span','tag '+c,x),badge=s=>s?tag(s,s):tag('无记录');
+function route(view,args={},run=r){return '#'+new URLSearchParams({v:view,r:run.id,...args})}
+function link(text,href,cls=''){const a=el('a',cls,text);a.href=href;return a}
+function select(label,options,value,action){
+ const s=el('select');s.setAttribute('aria-label',label);
+ for(const opt of options){const [k,t]=Array.isArray(opt)?opt:[opt,opt];s.add(new Option(t,k,false,k===value))}
+ s.onchange=()=>action(s.value);return s;
+}
+const choose=(label,x,go)=>select(label,recent.map(t=>[t.id,`${t.id} · ${scope(t)}${t.complete?'':' · 不完整'}`]),x.id,go);
+function stats(items){
+ const n={total:items.length,PASS:0,FAIL:0,SKIP:0,other:0};
+ for(const x of items){n[x.status]=(n[x.status]||0)+1;if(!groups.includes(x.status))n.other++}
+ return n;
+}
+function bar(n){return div('bar',groups.filter(k=>n[k]).map(k=>{
+ const i=el('i',k);i.style.flex=n[k];i.title=`${k==='other'?'其他':k} ${n[k]}`;return i;
+}))}
+function metrics(items){
+ const n=stats(items);
+ return div('box',div('stats',link(['入口总数',el('b','',n.total)],route('list')),
+ groups.map((k,i)=>link([k==='other'?'其他':k,k!=='other'&&el('span','',' · '+labels[i]),el('b','',n[k])],route('list',{s:k}),k))),bar(n),
+ div('strip row muted',...states.slice(3).filter(k=>n[k]).map(k=>link(`${k} ${n[k]}`,route('list',{s:k}))),
+ '只统计本轮入口，子测试单独计数。'));
+}
+// Keep live filters addressable without replacing the focused input.
+function browse(name,items,columns,render,match,placeholder,options=[],extra=[]){
+ const input=el('input','fill'),out=div(''),count=el('small');
+ input.type='search';input.placeholder=placeholder;input.setAttribute('aria-label',placeholder);input.value=p.q||'';
+ count.setAttribute('aria-live','polite');
+ function refresh(){
+  const q=input.value.trim().toLowerCase(),rows=items.filter(x=>match(x,q,p.s));
+  const size=v==='home'?Math.max(1,items.length):100;
+  const pages=Math.ceil(rows.length/size),page=Math.min(pages||1,Math.max(1,parseInt(p.page)||1));
+  count.textContent=`${rows.length} / ${items.length}`;
+  const turn=(text,i)=>link(text,route(v,{...p,page:i}),'btn');
+  out.replaceChildren(...rows.length?[columns,...rows.slice((page-1)*size,page*size).map(render)]:[div('empty',items.length?'没有匹配项，请更换筛选条件。':v==='diff'?'没有可列出的状态差异。':'本轮没有相关记录。')]);
+  if(pages>1)out.append(div('strip row between',page>1?turn('← 上一页',page-1):'',`${page} / ${pages}`,page<pages?turn('下一页 →',page+1):''));
+ }
+ function update(k,val){delete p.page;if(val)p[k]=val;else delete p[k];history.replaceState(null,'',route(v,p));refresh()}
+ input.oninput=()=>update('q',input.value);refresh();
+ return div('box',div('pad row',title(name),count,extra,input,options.length>0&&select('筛选',options,p.s||'',s=>update('s',s))),out);
+}
+const has=(q,...x)=>!q||x.join(' ').toLowerCase().includes(q);
+function distribution(items){
+ const n=stats(items);return `${n.PASS} PASS · ${n.FAIL} FAIL · ${n.SKIP} SKIP`+(n.other?` · 其他 ${n.other}`:'');
+}
+function home(){
+ const map=new Map(r.collections.map(c=>[c,[]]));
+ for(const [id,e] of Object.entries(r.entries)){
+  const c=collection(id);if(!map.has(c))map.set(c,[]);map.get(c).push(e);
+ }
+ const rows=Array.from(map,([c,items])=>[c,stats(items)]);
+ const all=Object.values(r.entries),leaves=all.flatMap(e=>e.subs);
+ const initial=runs.find(t=>t.profile===r.profile&&t.platform===r.platform&&t.scope===r.scope&&t.complete);
+ main.append(metrics(all),box(div('stack',row(title('可见子项'),distribution(leaves)),
+ div('muted',`安装 ${r.installed.length} · 计划 ${all.length} · 无子项判决的入口 ${all.filter(e=>!e.subs.length).length} · 子项不能与入口相加。`),
+ initial&&initial!==r&&r.complete&&initial.planned.length===r.planned.length&&initial.planned.every(k=>get(r.entries,k))&&div('muted',`同范围入口 · ${initial.id} → ${r.id}　`+['PASS','FAIL','SKIP'].map(k=>`${k} ${stats(Object.values(initial.entries))[k]} → ${stats(all)[k]}`).join('　')),
+ row(title(r.change.title),link('查看本轮修改与动机 →',route('env'))),
+ row(initial&&initial!==r&&link('与首轮 '+initial.id+' 对比',route('diff',{a:initial.id}),'btn'),link(`全部 ${runs.length} 轮`,route('history'),'btn'),link('入口 CSV','entries.csv'),link('子项 CSV','subtests.csv'),link('Markdown','README.md')))),browse('测试集合',rows,
+ div('grid coll label',...['集合名称','状态分布','入口','PASS','FAIL','SKIP','其他'].map(x=>el('span','',x))),
+ ([c,n])=>div('grid coll',link(c,route('list',{c}),'mono'),bar(n),...['total',...groups].map(k=>el('span','num '+(n[k]?k:'zero'),n[k]))),
+ ([c,n],q,s)=>has(q,c)&&(!s||(s==='zero'?!n.total:n[s]>0)),'搜索集合名称',
+ [['','全部集合'],['zero','零入口'],...groups.map((k,i)=>[k,'含'+labels[i]])]));
+}
+function file(t,name,text){
+ if(!t.id||/^\.{1,2}$|[\\/]/.test(t.id))return tag('路径无效');
+ const a=link(text,'evidence/'+encodeURIComponent(t.id)+'/'+name);
+ a.target='_blank';a.rel='noopener';return a;
+}
+const evidence=(t,l)=>Number.isSafeInteger(l)&&l>0?file(t,`lines/${Math.ceil(l/1000)}.html#L${l}`,'L'+l):'—';
+const detail=(id,t=r,idx=null)=>route('list',idx===null?{id}:{id,i:idx},t);
+const note=(t,id)=>get(t.change.explanation,id);
+const filters=[['','全部状态'],...states,['other','其他状态']];
+const matches=(s,x)=>!s||s===x||s==='other'&&!groups.includes(x);
+const cols=(cls,...x)=>div('grid label '+cls,x.map(y=>el('span','',y)));
+const reason=x=>div('muted text',x.reason||'—');
+function list(){
+ const {c,id}=p;
+ if(id)return entry(id);
+ const pairs=Object.entries(r.entries).filter(([k])=>!c||c===collection(k));
+ if(c)main.append(box(row(link('所有集合',route('home')),'/',title(c),link('查看全部入口 →',route('list')))));
+ const skipped=r.installed.filter(k=>(!c||c===collection(k))&&!get(r.entries,k));
+ if(skipped.length)main.append(box(el('details','',el('summary','',`已安装未调度 ${skipped.length} · 不计作 SKIP`),div('mono',skipped.join('\n')))));
+ main.append(browse('测试入口',pairs,cols('test','入口名称','入口状态','原因与标记','判决行'),
+ ([k,x])=>div('grid test',div('',link(k,detail(k),'mono'),div('muted',x.subs.length?distribution(x.subs):'没有可见子项判决')),
+ row(badge(x.status)),div('',reason(x),x.flags.map(f=>tag(f))),evidence(r,x.line)),
+ ([k,x],q,s)=>(s==='subFail'?x.subs.some(y=>y.status==='FAIL'):matches(s,x.status))&&(has(q,k,x.reason,...x.flags,note(r,k))||x.subs.some(y=>has(q,y.name,y.reason))),
+ '搜索入口、子测试、原因或标记',[...filters,['subFail','含失败子测试']]));
+}
+function entry(id){
+ const x=get(r.entries,id),y=x&&get(x.subs,p.i),z=y||x;
+ if(!x||p.i!=null&&(!/^\d+$/.test(p.i)||!y)){main.append(box('找不到这条记录。'));return}
+ const sums=stats(x.subs);
+ const crumbs=row(link('所有集合',route('home')),'/',link(collection(id),route('list',{c:collection(id)})),y&&'/',y&&link(id,detail(id),'mono'));
+ main.append(box(div('stack',crumbs,row(title(el('code','',y?y.name||'未命名':id)),badge(z.status)),
+ row(!y&&'起始行',!y&&evidence(r,x.start),'判决行',evidence(r,z.line),file(r,'serial.txt','串口原文 ↗'),link('本轮变更 →',route('env'))),
+ z.reason&&div('text',z.reason),!y&&x.flags.length>0&&row(...x.flags.map(f=>tag(f))),
+ !y&&x.subs.length>0&&row('子测试',...states.filter(k=>sums[k]).map(k=>link(tag(k+' '+sums[k],k),route('list',{id,s:k})))),
+ note(r,id)&&div('muted text','入口注释 · 非因果证明：',note(r,id)))));
+ for(const n of r.reviews.filter(n=>n.entry===id&&(y?n.sub===y.name:!n.sub)))main.append(box(div('stack',
+  row(title('事后归因'),tag(n.confidence,'info'),n.author,n.at),div('mono',n.sub||n.entry),div('text',n.reason),row('串口证据',...n.lines.map(l=>evidence(r,l))))));
+ if(!y)main.append(browse('子测试',x.subs.map((sub,i)=>[sub,i]),cols('test','完整名称','状态','原因','判决行'),
+ ([sub,i])=>div('grid test',link(sub.name||'未命名',detail(id,r,i),'mono'),row(badge(sub.status)),reason(sub),evidence(r,sub.line)),
+ ([sub],q,s)=>matches(s,sub.status)&&has(q,sub.name,sub.reason),'搜索子测试名称或原因',filters));
+ const duplicate=y&&x.subs.filter(s=>s.name===y.name).length>1;
+ if(duplicate||y&&!y.name){main.append(div('warn','本轮子测试名称重复或为空，无法唯一匹配历史。'));return}
+ const historyRows=recent.map(t=>{
+  const e=get(t.entries,id),a=y&&e?e.subs.filter(s=>s.name===y.name):[];
+  const ambiguous=y&&(!y.name||a.length>1),item=y?(!ambiguous&&a[0]):e;
+  return div('grid hist',div('',item?link(t.id,detail(id,t,y?e.subs.indexOf(item):null),'mono'):t.id,div('muted',scope(t),!t.complete&&' · 不完整')),
+  row(ambiguous?tag('无法唯一匹配'):item?badge(item.status):tag(e?'未见该子项':t.installed.includes(id)?'未调度':'未安装')),div('text',note(t,id)||t.change.title,!y&&e&&div('muted',distribution(e.subs))),item?evidence(t,item.line):'—');
+ });
+ main.append(div('box',div('pad row',title(y?'同名子测试历史':'入口历史'),el('small','','新 → 旧 · 无记录不等于跳过')),
+ cols('hist','轮次','状态','入口注释或轮次标题','判决行'),historyRows));
+}
+function timeline(){
+ main.append(browse('轮次历史',recent,cols('hist','轮次 · 新 → 旧','入口分布','变更与环境','操作'),t=>{
+  const n=stats(Object.values(t.entries));
+  return div('grid hist',div('',link(t.id,route('home',{},t),'mono'),div('muted',t.at),row(tag(t.id===current?'当前全量':scope(t),'info'),!t.complete&&tag('不完整','FAIL'))),
+  div('',el('small','','P / F / S / 其他'),div('',groups.map(k=>n[k]).join(' / ')),bar(n)),div('',link(t.change.title||'变更详情',route('env',{},t)),div('muted',[t.platform,t.version,t.profile].join(' · '))),
+  link('对比 →',route('diff',{},t)));
+ },(t,q,s)=>(!s||s===t.scope||s==='partial'&&!t.complete)&&has(q,t.id,t.at,t.platform,t.version,t.profile,t.change.title,t.change.what,t.change.why),
+ '搜索轮次、平台、版本或变更',[['','全部轮次'],['full','全量'],['targeted','专项'],['partial','不完整']]));
+}
+function change(t){
+ const c=t.change,base=byId.get(t.base);
+ return div('stack',row(title(c.title||'变更记录'),tag(c.kind),link(t.id,route('env',{},t))),
+ div('text','改动：',c.what||'未填写'),div('text','目的：',c.why||'未填写'),
+ row('记录基线：',base?link(base.id,route('diff',{a:base.id},t)):t.base||'未指定',el('small','','注释仅描述意图，不证明因果。')));
+}
+function env(){
+ const c=r.change,ids=[...new Set([...c.targets,...Object.keys(c.explanation)])];
+ main.append(box(div('stack',row(title('原始证据'),...['serial','config','manifest','changes'].map(k=>file(r,k+'.txt',k+'.txt ↗'))))),
+ box(div('stack',change(r),...ids.map(k=>div('text',get(r.entries,k)?link(k,detail(k),'mono'):k,'　',note(r,k))),
+ title('配置要求与理由'),...Object.entries(r.requires||{}).map(([k,val])=>div('text',el('code','',k+'='+val),' · ',r.config_reasons[k])),
+ title('相对记录基线的配置差异'),div('mono',r.config_diff.map(d=>d+' · '+(get(r.config_reasons||{},d.split(':')[0])||'未说明')).join('\n')||'没有差异记录'))),
+ browse('环境参数',Object.entries(r.env).map(([k,x])=>[k,typeof x==='string'?x:JSON.stringify(x)]),cols('kv','参数','取值'),
+ ([k,x])=>div('grid kv mono',el('strong','',k),el('span','',x)),(pair,q)=>has(q,...pair),'搜索参数名或取值'));
+}
+// A missing observation is not a status change. Never pair by TAP order.
+function indexSubs(e){
+ const m=new Map();
+ e.subs.forEach((s,i)=>m.set(s.name,!s.name||m.has(s.name)?null:{...s,i}));return m;
+}
+function compare(a,b){
+ const rows=[],excluded=[],unseen=new Set(['NO_RESULT','NOT_STARTED','CONFIG_UNMET']);
+ for(const id of new Set([...Object.keys(a.entries),...Object.keys(b.entries)])){
+  const x=get(a.entries,id),y=get(b.entries,id);
+  if(!x||!y){rows.push({id,x,y,type:'entryOnly'});continue}
+  const same=x.status===y.status;
+  if(unseen.has(x.status)||unseen.has(y.status))rows.push({id,x,y,type:'missing'});
+  else if(!same)rows.push({id,x,y,type:'entry'});
+  else if(x.reason!==y.reason)rows.push({id,x,y,type:'diagnostic'});
+  if([...x.flags].sort().join(',')!==[...y.flags].sort().join(','))rows.push({id,x,y,type:'flags'});
+  const left=indexSubs(x),right=indexSubs(y);
+  for(const name of new Set([...left.keys(),...right.keys()])){
+   const from=left.get(name),to=right.get(name);
+   if(from===null||to===null){excluded.push(`${id} / ${name||'未命名'}`);continue}
+   if(from&&to&&from.status===to.status&&from.reason!==to.reason)rows.push({id,name,x:from,y:to,type:'diagnostic'});
+   if(from?.status!==to?.status)rows.push({id,name,x:from,y:to,type:!from||!to?'subOnly':same?'masked':'sub'});
+  }
+ }
+ return {rows,excluded};
+}
+function environmentDiff(a,b){
+ const details=t=>({...t.env,config_sha256:t.actual_config_sha256,version:t.version,platform:t.platform,profile:t.profile});
+ const before=details(a),after=details(b);
+ const keys=new Set([...Object.keys(before),...Object.keys(after)]);
+ const lines=[];
+ for(const k of keys){
+  const left=JSON.stringify(get(before,k)),right=JSON.stringify(get(after,k));
+  if(left!==right)lines.push(div('grid delta mono',el('b','',k),div('',left??'无记录'),div('',right??'无记录')));
+ }
+ return el('details','',el('summary','',`环境差异 ${lines.length} · 按记录值比较`),cols('delta','参数','A','B'),lines);
+}
+function diff(){
+ if(runs.length<2){main.append(box('至少需要两轮记录才能对比。'));return}
+ const a=byId.get(p.a)||byId.get(r.base)||runs[runs.indexOf(r)-1]||recent[0];
+ p.a=a.id;
+ main.append(box(div('stack',row(title('A'),choose('对照轮次',a,k=>location.hash=route('diff',{a:k})),title('→ B'),
+ choose('目标轮次',r,k=>location.hash=route('diff',{a:a.id},byId.get(k))),link('交换 A / B',route('diff',{a:r.id},a),'btn')))));
+ if(a===r){main.append(div('warn','请选择两个不同的轮次。'));return}
+ const {rows,excluded}=compare(a,r);
+ const count=t=>rows.filter(x=>x.type===t).length,masked=count('masked');
+ const side=(t,o,id)=>o?div('stack',row(link(badge(o.status),detail(id,t,o.i)),evidence(t,o.line)),o.reason&&reason(o)):'无记录';
+ const types={flags:'覆盖标记变化',missing:'缺判决',diagnostic:'诊断改变',entry:'入口翻转',sub:'子测试翻转',masked:'子测试翻转 · 入口不变',entryOnly:'单侧入口',subOnly:'单侧子测试'};
+ const flips={};for(const d of rows.filter(d=>['sub','masked'].includes(d.type))){const key=d.x.status+'→'+d.y.status;flips[key]=(flips[key]||0)+1}
+ const trend=t=>div('stack',div('',t.id+' · '+distribution(Object.values(t.entries))),div('muted','可见子项 · '+distribution(Object.values(t.entries).flatMap(x=>x.subs))));
+ const match=(d,q,s)=>(!s||s==='pending'&&d.pending||d.type===s||s==='sub'&&d.type==='masked')&&has(q,d.id,d.name,d.x?.status,d.y?.status,d.x?.reason,d.y?.reason,note(r,d.id));
+ const flipsOnly=rows.filter(d=>['entry','sub','masked'].includes(d.type));
+ if(r.base===a.id){
+  for(const d of flipsOnly){
+   d.pending=!r.reviews.some(n=>n.entry===d.id&&(n.sub||null)===(d.name||null)&&['observed','controlled'].includes(n.confidence));
+  }
+ }
+ const render=d=>div('grid delta',div('stack',row(tag(types[d.type],d.type==='masked'?'info':''),link(d.id,detail(d.id,get(r.entries,d.id)?r:a),'mono')),
+ d.pending!=null&&tag(d.pending?'待补证':'已引用',d.pending?'SKIP':'info'),d.name&&div('mono',d.name),d.type==='flags'&&div('mono',(d.x.flags.join(', ')||'—')+' → '+(d.y.flags.join(', ')||'—')),note(r,d.id)&&div('muted text','B 注释：',note(r,d.id))),side(a,d.x,d.id),side(r,d.y,d.id));
+ main.append(div('box pad stack',div('pair',div('stack',row(link(`A · ${a.id}`,route('env',{},a)),tag(scope(a),'info'),!a.complete&&tag('不完整','FAIL')),
+ div('muted',[a.at,a.platform,a.version,a.profile].join(' · ')),div('',a.change.title),
+ ...[...a.issues,...a.caveats].map(x=>div('muted',x)),environmentDiff(a,r)),change(r)),
+ r.base!==a.id&&div('warn','B 的变更记录不是以 A 为基线，不能当作两轮间的全部改动。')),
+ box(div('stack',div('pair',trend(a),trend(r)),div('muted','以上为各自范围，非同口径增量。以下只数配对翻转。'),
+ row(...Object.entries(flips).map(([k,v])=>tag(k+' '+v,'info'))),
+ (a.env.tests!==r.env.tests||a.platform!==r.platform||a.profile!==r.profile)&&div('warn','平台、配置组或测试包不同，不能直接判定内核修复。'))),
+ div('box pad stack',row(title(`入口翻转 ${count('entry')}`),title(`子测试翻转 ${count('sub')+masked}`),tag(`其中入口不变 ${masked}`,'info'),
+ a.id===r.base&&tag(`翻转待补证 ${flipsOnly.filter(d=>d.pending).length}`),tag(`单侧入口 ${count('entryOnly')}`),tag(`单侧子测试 ${count('subOnly')}`)),
+ div('muted','单侧记录不计入翻转。只在共有入口内按完整名称配对子测试。重复或空名称已排除 ',excluded.length,' 组。'),
+ excluded.length>0&&el('details','',el('summary','','查看未配对名称'),div('mono',excluded.join('\n')))),
+ browse('状态差异',rows,cols('delta','入口 / 子测试','A · '+a.id,'B · '+r.id),render,match,'搜索名称、状态或原因',
+ [['','所有差异'],...(a.id===r.base?[['pending','翻转待补证']]:[]),['entry','入口翻转'],['sub','子测试翻转'],['masked','仅入口不变的翻转'],['entryOnly','单侧入口'],['subOnly','单侧子测试'],['missing','缺判决'],['diagnostic','诊断改变'],['flags','覆盖标记变化']]));
+}
+function draw(){
+ const {v:view,r:id,...args}=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+ p=args;v=get(tabs,view)?view:'home';r=byId.get(id)??byId.get(current)??recent[0];
+ main.replaceChildren();nav.replaceChildren();
+ if(!r){main.append(box('暂无测试轮次。'));return}
+ for(const [k,label] of Object.entries(tabs)){
+  const a=link(label,route(k));if(v===k)a.setAttribute('aria-current','page');nav.append(a);
+ }
+ document.title=`${tabs[v]} · ${r.id} · kselftest`;
+ if(id&&!byId.has(id))main.append(div('warn','未找到指定轮次，已切换至 '+r.id));
+ if(!byId.has(current))main.append(div('warn','暂无合格全量轮次。下方仅展示所选记录。'));
+ const currentLink=current!==r.id&&byId.has(current)?link('回到当前全量',route('home',{},byId.get(current)),'btn'):null;
+ main.append(div('row head',el('h1','mono',r.id),tag(current===r.id?'当前全量':scope(r),'info'),tag(r.complete?'入口闭合':'不完整',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('切换轮次',r,k=>location.hash=route(v,{},byId.get(k)))),
+ div('muted',[r.at,r.platform,r.version,r.profile].join('　/　')));
+ const notes=[r.scope==='targeted'?'专项结果独立展示，不回填全量统计。':'',...r.issues,...r.caveats].filter(Boolean);
+ if(notes.length)main.append(div('warn',notes.join('\n')));
+ ({home,list,history:timeline,env,diff})[v]();
+ main.append(el('footer','','kselftest　/　离线快照 · 归档 '+head.slice(0,12)+' · 解析器 '+processor['serial.py'].slice(0,12)));
+}
+window.onhashchange=()=>{draw();scrollTo(0,0)};draw();
+</script>
+</html>

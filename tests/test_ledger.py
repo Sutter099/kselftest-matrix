@@ -1,0 +1,289 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from ksledger import store
+
+
+class LedgerTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.root = self.tmp / "ledger"
+        self.serial = self.tmp / "capture.txt"
+        self.config = self.tmp / "config"
+        self.config.write_text("# CONFIG_A is not set\nCONFIG_B=m\n")
+        self.log = (
+            "boot\r\nTAP version 13\r\n1..2\r\n# selftests: mm: run.sh\r\n"
+            "# 1..2\r\n# ok 1 - first # SKIP missing\r\n# ok 2 - second\r\n"
+            "ok 1 selftests: mm: run.sh\r\nnot ok 2 selftests: net/ipv6: a # exit=1\r\n# KSELFTEST-DONE\r\n"
+        )
+        self.serial.write_bytes(self.log.encode())
+        self.spec: dict = {
+            "id": "r1",
+            "scope": "full",
+            "profile": "default",
+            "platform": "rv64",
+            "version": "v1",
+            "installed": ["mm:run.sh", "net/ipv6:a"],
+            "planned": ["mm:run.sh", "net/ipv6:a"],
+            "env": {
+                "kernel": "image",
+                "tests": "ksft",
+                "ramdisk": "rootfs",
+                "toolchain": "gcc",
+                "command": "run",
+            },
+            "change": {
+                "kind": "baseline",
+                "title": "Baseline",
+                "what": "Stock kit",
+                "why": "Measure",
+            },
+        }
+
+    def add(self):
+        return store.record(self.root, self.spec, self.config, serial=self.serial)
+
+    def test_done_before_trailing_plan_does_not_close_run(self):
+        self.serial.write_text(self.log.replace("1..2\r\n# selftests", "# selftests") + "1..2\n")
+        self.assertFalse(self.add()["complete"])
+
+    def test_invalid_inventory_frame_never_counts_as_absent(self):
+        for n, frame in enumerate(
+            [
+                "INSTALLED_BEGIN\nINSTALLED_END\n",
+                "INSTALLED_END\n",
+                "INSTALLED_BEGIN\nINSTALLED_BEGIN\nmm:run.sh\nnet/ipv6:a\nINSTALLED_END\n",
+            ]
+        ):
+            self.spec["id"] = f"bad-{n}"
+            self.serial.write_text(frame + self.log)
+            self.assertFalse(self.add()["complete"])
+
+    def test_change_in_coverage_even_without_named_subtests(self):
+        from ksledger.compare import compare
+
+        simple = self.log.split("# 1..2")[0] + self.log[self.log.index("ok 1 selftests") :]
+        self.serial.write_text(simple)
+        self.add()
+        self.spec.update(id="r2", base="r1")
+        self.serial.write_text(
+            simple.replace("ok 1 selftests", "# 1..0 # SKIP unavailable\nok 1 selftests")
+        )
+        self.add()
+        d = compare(*store.load(self.root)["runs"])
+        self.assertFalse(d["entries"] or d["subs"])
+        self.assertEqual(d["flag_changes"], {"mm:run.sh": [[], ["hidden_skip"]]})
+
+    def test_inadvertent_config_drift_visible(self):
+        self.add()
+        self.spec.update(id="r2", base="r1")
+        self.config.write_text("CONFIG_A=y\nCONFIG_B=m\n")
+        self.add()
+        latest = store.load(self.root)["runs"][-1]
+        self.assertEqual(latest["unexplained_config"], ["CONFIG_A"])
+        self.assertTrue(any("CONFIG_A" in x for x in latest["caveats"]))
+
+    def test_serial_is_lossless_and_sealed(self):
+        self.add()
+        data = store.load(self.root)
+        self.assertEqual(data["current"], "r1")
+        row = data["runs"][0]["entries"]["mm:run.sh"]
+        self.assertEqual((row["line"], row["subs"][0]["status"]), (8, "SKIP"))
+        with self.assertRaises(ValueError):
+            self.add()
+        (self.root / "runs/r1/config.txt").write_text("CONFIG_C=y")
+        with self.assertRaisesRegex(ValueError, "config.txt"):
+            store.load(self.root)
+
+    def test_failed_preflight_archived_without_launching(self):
+        self.spec["env"].pop("command")
+        self.spec.update(requires={"CONFIG_A": "y"}, config_reasons={"CONFIG_A": "enable feature"})
+        result = store.record(self.root, self.spec, self.config, command=["not-an-executable"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["entries"]["mm:run.sh"]["status"], "CONFIG_UNMET")
+        self.assertIsNone(store.load(self.root)["current"])
+
+    def test_guest_binding_and_incomplete_capture(self):
+        self.serial.write_text("IKCONFIG_SHA256 " + "0" * 64 + "  -\n" + self.log)
+        self.assertFalse(self.add()["complete"])
+        self.spec["id"] = "r2"
+        self.serial.write_text(self.log.split("# KSELFTEST-DONE")[0])
+        self.assertFalse(self.add()["complete"])
+        self.spec["id"] = "r3"
+        self.assertFalse(
+            store.record(
+                self.root,
+                self.spec,
+                self.config,
+                command=[sys.executable, "-c", "print(" + repr(self.log) + ");raise SystemExit(3)"],
+            )["complete"]
+        )
+        self.assertEqual(len(store.load(self.root)["runs"]), 3)
+
+    def test_missing_explanation_and_wrong_scope_block_recording(self):
+        self.spec.update(scope="full", planned=["mm:run.sh"])
+        with self.assertRaises(ValueError):
+            self.add()
+        self.spec.update(scope="targeted", requires={"CONFIG_A": "y"})
+        with self.assertRaisesRegex(ValueError, "config_reasons"):
+            self.add()
+
+    def test_config_diff_and_target_scope(self):
+        self.add()
+        self.spec.update(
+            id="r2",
+            base="r1",
+            scope="targeted",
+            planned=["mm:run.sh"],
+            change={
+                "kind": "config",
+                "title": "Enable A",
+                "what": "A=y",
+                "why": "unlock first",
+                "targets": ["mm:run.sh"],
+                "explanation": {"mm:run.sh": "requires A"},
+            },
+            requires={"CONFIG_A": "y"},
+            config_reasons={"CONFIG_A": "driver"},
+        )
+        self.config.write_text("CONFIG_A=y\n")
+        self.serial.write_text(
+            self.log.replace("1..2\r\n# selftests", "1..1\r\n# selftests")
+            .replace("not ok 2 selftests: net/ipv6: a # exit=1\r\n", "")
+            .replace(" # SKIP missing", "")
+        )
+        self.add()
+        data = store.load(self.root)
+        self.assertEqual(data["current"], "r1")
+        self.assertEqual(
+            data["runs"][1]["config_diff"], ["CONFIG_A: n → y", "CONFIG_B: m → ABSENT"]
+        )
+        self.assertTrue(data["runs"][1]["complete"])
+        from ksledger.compare import compare
+
+        d = compare(*data["runs"])
+        self.assertEqual(d["entries"], {})
+        self.assertEqual(d["subs"], {"SKIP→PASS": 1})
+        self.assertEqual(d["paired"], 1)
+        self.assertEqual(d["rows"][0]["name"], "first")
+        self.assertEqual(d["rows"][0]["category"], "coverage")
+        self.assertEqual(d["rows"][-1]["category"], "one_side")
+
+        from ksledger import report
+
+        site = report.publish(self.root)
+        diff = (site / "diff-r2.md").read_text()
+        self.assertIn(f"test-{report.key('net/ipv6:a')}.md#r1)", diff)
+
+    def test_duplicate_child_and_lost_result_not_counted_as_changes(self):
+        self.add()
+        self.spec.update(id="r2", base="r1")
+        self.serial.write_text(self.log.replace("2 - second", "2 - first").split("not ok")[0])
+        self.add()
+        from ksledger.compare import compare
+
+        d = compare(*store.load(self.root)["runs"])
+        self.assertFalse(d["subs"] or d["entries"])
+        self.assertEqual(d["paired"], 1)
+        self.assertTrue(d["warnings"])
+        self.assertEqual({r["category"] for r in d["rows"]}, {"ambiguous", "one_side", "missing"})
+
+    def test_report_rebuild_verifies_all_evidence_and_escapes(self):
+        from ksledger import report
+
+        self.spec["change"]["title"] = "</script><img src=test>"
+        self.serial.write_bytes(b"blank\n" * 1000 + self.log.encode())
+        self.add()
+        site = report.publish(self.root)
+        self.assertEqual((site / "evidence/r1/serial.txt").read_bytes(), self.serial.read_bytes())
+        self.assertNotIn("</script><img src=test>", (site / "index.html").read_text())
+        self.assertIn('id="L1008"', (site / "evidence/r1/lines/2.html").read_text())
+        self.assertIn("mm:run.sh", (site / "entries.csv").read_text())
+        self.assertIn("net/ipv6", (site / "README.md").read_text())
+        report.verify(self.root)
+        (site / "README.md").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "README.md"):
+            report.verify(self.root)
+        report.publish(self.root)
+        report.verify(self.root)
+
+    def test_cli_import_search_and_diff(self):
+        import subprocess
+
+        def call(*argv, rc=0):
+            p = subprocess.run(
+                [sys.executable, "-B", "-m", "ksledger", "--root", self.root, *argv],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p.returncode, rc, p.stderr)
+            return json.loads(p.stdout)
+
+        path = self.tmp / "spec.json"
+        path.write_text(json.dumps(self.spec))
+        call("ingest", path, "--config", self.config, "--serial", self.serial)
+        self.spec.update(id="r2", base="r1")
+        path.write_text(json.dumps(self.spec))
+        self.serial.write_text(self.log.replace(" # SKIP missing", ""))
+        self.assertEqual(
+            call("ingest", path, "--config", self.config, "--serial", self.serial)["delta"]["subs"],
+            {"SKIP→PASS": 1},
+        )
+        self.assertEqual(call("env", "v1", "--manifest-only")[1]["id"], "r2")
+        self.assertEqual(call("audit", "r2")["pending"][0]["name"], "first")
+        note = {
+            "id": "n1",
+            "run": "r2",
+            "author": "tester",
+            "entry": "mm:run.sh",
+            "sub": "first",
+            "confidence": "observed",
+            "reason": "ran first",
+            "lines": [6],
+        }
+        path.write_text(json.dumps(note))
+        call("annotate", path)
+        self.assertEqual(call("audit", "r2")["pending"], [])
+        self.assertEqual(call("audit", "r2")["cited"][0]["name"], "first")
+        path.write_text(json.dumps(self.spec))
+        self.assertEqual(call("verify")["runs"], 2)
+        self.assertEqual(call("env", "v1")[0]["env"]["kernel"], "image")
+        self.assertEqual(call("diff", "r1", "r2")["paired"], 2)
+        self.assertEqual(call("history", "mm:run.sh", "--sub", "first")[1]["status"], "PASS")
+        self.assertEqual(call("history", "mm:run.sh", "--sub", "first")[0]["line"], 6)
+        call("ingest", path, "--config", self.config, "--serial", self.serial, rc=1)
+        call("verify", "--head", "wrong", rc=1)
+
+    def test_annotation_is_post_run_evidence_not_a_verdict(self):
+        from ksledger import report
+
+        self.add()
+        note = {
+            "id": "note1",
+            "run": "r1",
+            "entry": "mm:run.sh",
+            "sub": "first",
+            "author": "agent",
+            "reason": "missing support",
+            "confidence": "observed",
+            "lines": [6],
+        }
+        store.annotate(self.root, note)
+        with self.assertRaises(ValueError):
+            store.annotate(self.root, dict(note, id="bad", lines=[4000]))
+        with self.assertRaises(ValueError):
+            store.annotate(self.root, dict(note, id="bad", sub="ghost"))
+        data = store.load(self.root)
+        self.assertEqual(data["runs"][0]["reviews"][0]["reason"], "missing support")
+        self.assertEqual(data["runs"][0]["entries"]["mm:run.sh"]["subs"][0]["status"], "SKIP")
+        site = report.publish(self.root)
+        self.assertIn(
+            "missing support", (site / ("test-" + report.key("mm:run.sh") + ".md")).read_text()
+        )
+        report.verify(self.root)
