@@ -138,3 +138,44 @@ def compare(base, head) -> dict:
         flag_changes=flag_changes,
         **changes,
     )
+
+
+def collection_history(runs):
+    """Index scheduled collections, not the union of the installed inventories."""
+    tracks = defaultdict(list)
+    scoped = {}
+    for run in runs:
+        groups = defaultdict(dict)
+        inventory = defaultdict(list)
+        for key in run["installed"]:
+            inventory[key.partition(":")[0]].append(key)
+        for key, entry in run["entries"].items():
+            groups[key.partition(":")[0]][key] = entry
+        for col, entries in groups.items():
+            view = {**run, "entries": entries, "installed": inventory[col]}
+            scoped[run["id"], col] = view
+            base = scoped.get((run["base"], col))
+            delta = compare(base, view) if base else None
+            tracks[col].append(
+                {
+                    "id": run["id"],
+                    "base": run["base"],
+                    "complete": run["complete"],
+                    "qualified": bool(
+                        base
+                        and delta is not None
+                        and (delta["paired"] or delta["paired_subs"])
+                        and base["complete"]
+                        and run["complete"]
+                        and base["platform"] == run["platform"]
+                        and base["profile"] == run["profile"]
+                        and base["env"]["tests"] == run["env"]["tests"]
+                    ),
+                    "installed": len(inventory[col]),
+                    "scheduled": len(entries),
+                    "entries": counts(entries.values()),
+                    "subs": counts(s for row in entries.values() for s in row["subs"]),
+                    "delta": delta,
+                }
+            )
+    return dict(tracks)

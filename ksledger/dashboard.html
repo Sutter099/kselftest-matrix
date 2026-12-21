@@ -72,6 +72,17 @@ select,.btn{cursor:pointer;max-width:min(100%,340px)}
 footer{margin-top:22px;text-align:center}
 @media(max-width:800px){header .wrap{padding-top:14px;gap:4px;display:block}nav{gap:0;justify-content:space-between;font-size:13px}nav a{padding:12px 0 9px}main.wrap{padding-top:18px}.pad,.strip,.grid{padding:12px}.grid,.row{gap:8px}.coll{grid-template-columns:1.7fr repeat(5,minmax(34px,.65fr));gap:4px;padding-inline:9px}.coll>:nth-child(2){display:none}.coll .mono,.num{font-size:12px}.stats{padding:12px 0}.stats a{font-size:11px;padding:0 8%}.box>.bar{margin-bottom:12px}.box{margin-top:13px}.strip{font-size:13px}}
 @media(max-width:520px){.stats span{display:none}.stats b{font-size:19px}.coll{font-size:11px}.fill,input{flex-basis:100%}select{max-width:100%}input,select{font-size:16px}.tag{padding:2px 5px}}
+.round{grid-template-columns:1.15fr 2.5fr 1.25fr 1.9fr;align-items:start}
+.round.active{background:#f2f8ff;box-shadow:inset 3px 0 var(--link)}
+.round .tag{margin:2px 4px 2px 0}
+.round b{font-weight:650}
+.round details{margin-top:4px}
+.round summary{font-size:13px}
+.track .btn{font-size:13px;padding:5px 10px}
+.track .chosen{background:#133f60;color:white;border-color:#133f60}
+.round .marks{font:13px/1.8 var(--code);white-space:nowrap}
+.round .marks b{font-weight:650;color:var(--ink);font-size:14px}
+@media(max-width:860px){.round{grid-template-columns:1fr;gap:6px}.round.label{display:none}.round>div:first-child,.round>div:nth-child(3){display:flex;gap:10px;flex-wrap:wrap;align-items:center}.round>div:nth-child(2){padding-block:3px}.round{padding-block:16px}}
 </style>
 <header><div class="wrap">
 <strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#56dfc0" rx="8"/><path d="M5 17h5l4-10 5 18 3-8h5" stroke="#102b40" stroke-width="2.7" stroke-linejoin="round" fill="none"/></svg>kselftest · 测试证据台</strong>
@@ -80,7 +91,7 @@ footer{margin-top:22px;text-align:center}
 <script id="ledger" type="application/json">__LEDGER_JSON__</script>
 <script>
 'use strict';
-const {current,runs,head,processor}=JSON.parse(document.querySelector('#ledger').textContent);
+const {current,runs,head,processor,tracks}=JSON.parse(document.querySelector('#ledger').textContent);
 const byId=new Map(runs.map(r=>[r.id,r])),recent=runs.slice().reverse();
 const main=document.querySelector('main'),nav=document.querySelector('nav');
 const tabs={home:'总览',list:'测试入口',history:'轮次历史',diff:'两轮对比',env:'环境证据'};
@@ -149,10 +160,12 @@ function home(){
  }
  const rows=Array.from(map,([c,items])=>[c,stats(items)]);
  const all=Object.values(r.entries),leaves=all.flatMap(e=>e.subs);
+ const absent=Object.keys(tracks).filter(c=>!map.has(c));
  const initial=runs.find(t=>t.profile===r.profile&&t.platform===r.platform&&t.scope===r.scope&&t.complete);
  main.append(metrics(all),box(div('stack',row(title('可见子项'),distribution(leaves)),
  div('muted',`安装 ${r.installed.length} · 计划 ${all.length} · 无子项判决的入口 ${all.filter(e=>!e.subs.length).length} · 子项不能与入口相加。`),
  initial&&initial!==r&&r.complete&&initial.planned.length===r.planned.length&&initial.planned.every(k=>get(r.entries,k))&&div('muted',`同范围入口 · ${initial.id} → ${r.id}　`+['PASS','FAIL','SKIP'].map(k=>`${k} ${stats(Object.values(initial.entries))[k]} → ${stats(all)[k]}`).join('　')),
+ absent.length>0&&el('details','',el('summary','',`其他轮次的集合历史 · ${absent.length}`),row(...absent.map(c=>link(c,route('list',{c},byId.get(tracks[c].at(-1).id)))))),
  row(title(r.change.title),link('查看本轮修改与动机 →',route('env'))),
  row(initial&&initial!==r&&link('与首轮 '+initial.id+' 对比',route('diff',{a:initial.id}),'btn'),link(`全部 ${runs.length} 轮`,route('history'),'btn'),link('入口 CSV','entries.csv'),link('子项 CSV','subtests.csv'),link('Markdown','README.md')))),browse('测试集合',rows,
  div('grid coll label',...['集合名称','状态分布','入口','PASS','FAIL','SKIP','其他'].map(x=>el('span','',x))),
@@ -172,11 +185,58 @@ const filters=[['','全部状态'],...states,['other','其他状态']];
 const matches=(s,x)=>!s||s===x||s==='other'&&!groups.includes(x);
 const cols=(cls,...x)=>div('grid label '+cls,x.map(y=>el('span','',y)));
 const reason=x=>div('muted text',x.reason||'—');
+function collectionTrack(c){
+ const track=get(tracks,c)||[];
+ if(!track.length)return box('没有调度过这个集合。');
+ const out=div(''),counter=el('small'),modes=row(),controls=div('row between');
+ const metric=(label,n)=>{
+  const other=Object.entries(n).reduce((sum,[k,v])=>sum+(matches('other',k)?v:0),0);
+  return div('marks',label+' ',...groups.flatMap((k,i)=>[i?' / ':'',el('b',k,k==='other'?other:n[k]||0)]));
+ };
+ const flips=(name,values)=>row(name, ...Object.entries(values).map(([pair,n])=>tag(pair+' '+n,
+  pair.endsWith('→PASS')?'PASS':pair.endsWith('→SKIP')?'SKIP':pair.endsWith('→FAIL')?'FAIL':'info')));
+ const changed=pt=>pt.delta&&[pt.delta.entries,pt.delta.subs].some(x=>Object.keys(x).length);
+ const render=pt=>{
+  const t=byId.get(pt.id),d=pt.delta,base=byId.get(pt.base);
+  const compareLink=base?link(base.id+' → '+t.id,route('diff',{a:base.id,c},t)):link(t.id,route('list',{c},t));
+  const matched=(name,number,[x,y])=>div('muted',number?`共同${name} ${number} · `+
+   [...new Set(['PASS','FAIL','SKIP',...Object.keys(x),...Object.keys(y)])].map(k=>`${k} ${x[k]||0} → ${y[k]||0}`).join(' · '):`共同${name}：无可配对判决`);
+  const why=el('details','',el('summary','','修改与动机'),div('text','修改：',t.change.what),div('text','原因：',t.change.why),
+   d&&matched('入口',d.paired,d.matched_counts),d&&matched('子项',d.paired_subs,d.matched_sub_counts),
+   row(link('环境与配置',route('env',{},t)),file(t,'changes.txt','修改原文'),file(t,'serial.txt','本轮串口')));
+  const delta=div('round-delta');
+  if(!d)delta.append(base?'基线未调度本集合':'起始记录');
+  else{
+   if(!pt.qualified)delta.append(tag('仅供观察 · 核对环境或完整性','SKIP'));
+   if(Object.keys(d.entries).length)delta.append(flips('入口',d.entries));
+   if(Object.keys(d.subs).length)delta.append(flips('子项',d.subs));
+   if(!changed(pt))delta.append(!d.paired&&!d.paired_subs?'无共同判决':d.differences?'无翻转 · 另有差异':'未见配对翻转');
+   delta.append(div('muted',`配对 ${d.paired} 入口 · ${d.paired_subs} 子项`));
+  }
+  return div('grid round'+(t.id===r.id?' active':''),div('',compareLink,div('muted',`${scope(t)} · ${pt.scheduled} / ${pt.installed}`),
+   !t.complete&&tag('未闭合','FAIL'),t.id===r.id?tag('选中轮次','info'):link('查看本轮',route('list',{c},t),'muted')),
+   div('',el('b','',t.change.title),div('muted',t.profile+' · '+t.at.slice(0,10)),why),
+   div('',metric('入口',pt.entries),metric('子项',pt.subs)),delta);
+ };
+ const filters=[['all','全部轮次'],['flips','只看翻转'],['targeted','只看专项']];
+ function drawTrack(mode='all',limit=12){
+  const shown=track.filter(pt=>mode==='all'||(mode==='flips'?changed(pt):byId.get(pt.id).scope==='targeted'));
+  counter.textContent=`${shown.length} / ${track.length} 轮`;
+  modes.replaceChildren(...filters.map(([k,label])=>{const b=el('button','btn'+(mode===k?' chosen':''),label);b.onclick=()=>drawTrack(k);return b}));
+  const rows=shown.length>limit?shown.slice(-limit):shown;
+  out.replaceChildren(cols('round','登记基线 → 本轮','修改与原因','本轮 P / F / S / 其他','共同范围内的变化'),...rows.map(render));
+  if(!rows.length)out.append(div('empty','没有符合条件的轮次。'));
+  if(shown.length>limit){const more=el('button','btn',`显示更早的 ${shown.length-limit} 轮`);more.onclick=()=>drawTrack(mode,limit+30);out.prepend(div('strip',more))}
+ }
+ controls.append(row(title('集合改进历史'),counter),modes);drawTrack();
+ return div('box track',div('pad stack',controls,div('muted','按归档顺序 · 计划 / 安装。点击轮次箭头看本集合的逐项对照和原文。只比较共同判决，专项不回填全量。')),out);
+}
 function list(){
  const {c,id}=p;
  if(id)return entry(id);
  const pairs=Object.entries(r.entries).filter(([k])=>!c||c===collection(k));
  if(c)main.append(box(row(link('所有集合',route('home')),'/',title(c),link('查看全部入口 →',route('list')))));
+ if(c)main.append(collectionTrack(c));
  const skipped=r.installed.filter(k=>(!c||c===collection(k))&&!get(r.entries,k));
  if(skipped.length)main.append(box(el('details','',el('summary','',`已安装未调度 ${skipped.length} · 不计作 SKIP`),div('mono',skipped.join('\n')))));
  main.append(browse('测试入口',pairs,cols('test','入口名称','入口状态','原因与标记','判决行'),
@@ -273,12 +333,18 @@ function environmentDiff(a,b){
 }
 function diff(){
  if(runs.length<2){main.append(box('至少需要两轮记录才能对比。'));return}
+ const c=p.c;
+ const path=(x,y)=>route('diff',{a:x.id,...(c?{c}:{})},y);
+ const local=t=>c?{...t,entries:Object.fromEntries(Object.entries(t.entries).filter(([k])=>collection(k)===c))}:t;
+ if(c)main.append(box(row(title('仅比较 '+c),link('返回集合历史',route('list',{c})),link('查看所有集合',route('diff',p.a?{a:p.a}:{})))));
  const a=byId.get(p.a)||byId.get(r.base)||runs[runs.indexOf(r)-1]||recent[0];
  p.a=a.id;
- main.append(box(div('stack',row(title('A'),choose('对照轮次',a,k=>location.hash=route('diff',{a:k})),title('→ B'),
- choose('目标轮次',r,k=>location.hash=route('diff',{a:a.id},byId.get(k))),link('交换 A / B',route('diff',{a:r.id},a),'btn')))));
+ main.append(box(div('stack',row(title('A'),choose('对照轮次',a,k=>location.hash=path(byId.get(k),r)),title('→ B'),
+ choose('目标轮次',r,k=>location.hash=path(a,byId.get(k))),link('交换 A / B',path(r,a),'btn')))));
  if(a===r){main.append(div('warn','请选择两个不同的轮次。'));return}
- const {rows,excluded}=compare(a,r);
+ const before=local(a),after=local(r);
+ if(c&&(!Object.keys(before.entries).length||!Object.keys(after.entries).length))main.append(div('warn','一侧未调度本集合，不判定改善或退化。'));
+ const {rows,excluded}=compare(before,after);
  const count=t=>rows.filter(x=>x.type===t).length,masked=count('masked');
  const side=(t,o,id)=>o?div('stack',row(link(badge(o.status),detail(id,t,o.i)),evidence(t,o.line)),o.reason&&reason(o)):'无记录';
  const types={flags:'覆盖标记变化',missing:'缺判决',diagnostic:'诊断改变',entry:'入口翻转',sub:'子测试翻转',masked:'子测试翻转 · 入口不变',entryOnly:'单侧入口',subOnly:'单侧子测试'};
@@ -297,7 +363,7 @@ function diff(){
  div('muted',[a.at,a.platform,a.version,a.profile].join(' · ')),div('',a.change.title),
  ...[...a.issues,...a.caveats].map(x=>div('muted',x)),environmentDiff(a,r)),change(r)),
  r.base!==a.id&&div('warn','B 的变更记录不是以 A 为基线，不能当作两轮间的全部改动。')),
- box(div('stack',div('pair',trend(a),trend(r)),div('muted','以上为各自范围，非同口径增量。以下只数配对翻转。'),
+ box(div('stack',div('pair',trend(before),trend(after)),div('muted','以上为各自范围，非同口径增量。以下只数配对翻转。'),
  row(...Object.entries(flips).map(([k,v])=>tag(k+' '+v,'info'))),
  (a.env.tests!==r.env.tests||a.platform!==r.platform||a.profile!==r.profile)&&div('warn','平台、配置组或测试包不同，不能直接判定内核修复。'))),
  div('box pad stack',row(title(`入口翻转 ${count('entry')}`),title(`子测试翻转 ${count('sub')+masked}`),tag(`其中入口不变 ${masked}`,'info'),
@@ -319,7 +385,7 @@ function draw(){
  if(id&&!byId.has(id))main.append(div('warn','未找到指定轮次，已切换至 '+r.id));
  if(!byId.has(current))main.append(div('warn','暂无合格全量轮次。下方仅展示所选记录。'));
  const currentLink=current!==r.id&&byId.has(current)?link('回到当前全量',route('home',{},byId.get(current)),'btn'):null;
- main.append(div('row head',el('h1','mono',r.id),tag(current===r.id?'当前全量':scope(r),'info'),tag(r.complete?'入口闭合':'不完整',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('切换轮次',r,k=>location.hash=route(v,{},byId.get(k)))),
+ main.append(div('row head',el('h1','mono',r.id),tag(current===r.id?'当前全量':scope(r),'info'),tag(r.complete?'入口闭合':'不完整',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('切换轮次',r,k=>location.hash=route(v,v==='list'&&p.c?{c:p.c}:{},byId.get(k)))),
  div('muted',[r.at,r.platform,r.version,r.profile].join('　/　')));
  const notes=[r.scope==='targeted'?'专项结果独立展示，不回填全量统计。':'',...r.issues,...r.caveats].filter(Boolean);
  if(notes.length)main.append(div('warn',notes.join('\n')));

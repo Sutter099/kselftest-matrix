@@ -133,6 +133,77 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "config_reasons"):
             self.add()
 
+    def test_collection_track_disjoint_targeted_subsets_do_not_qualify(self):
+        from ksledger.compare import collection_history
+
+        self.spec.update(scope="targeted", installed=["mm:a", "mm:b"], planned=["mm:a"])
+        self.serial.write_text("1..1\nok 1 selftests: mm: a\n# KSELFTEST-DONE\n")
+        self.assertTrue(self.add()["complete"])
+        self.spec.update(id="r2", base="r1", planned=["mm:b"])
+        self.serial.write_text("1..1\nok 1 selftests: mm: b\n# KSELFTEST-DONE\n")
+        self.assertTrue(self.add()["complete"])
+        point = collection_history(store.load(self.root)["runs"])["mm"][1]
+        self.assertEqual(point["delta"]["paired"], 0)
+        self.assertEqual(point["delta"]["paired_subs"], 0)
+        self.assertFalse(point["qualified"])
+
+    def test_collection_track_uses_explicit_base_and_exact_scope(self):
+        self.add()
+        self.spec.update(id="net", base="r1", scope="targeted", planned=["net/ipv6:a"])
+        self.serial.write_text("1..1\nok 1 selftests: net/ipv6: a\n# KSELFTEST-DONE\n")
+        self.add()
+        self.spec.update(id="mixed", base="r1", scope="full", planned=self.spec["installed"])
+        self.serial.write_text(
+            self.log.replace(" # SKIP missing", "")
+            .replace("not ok 2", "ok 2")
+            .replace(" # exit=1", "")
+        )
+        self.add()
+        self.spec.update(id="gap", base="net")
+        self.add()
+        self.spec.update(id="partial", base="mixed")
+        self.serial.write_text(self.log.split("not ok")[0])
+        self.add()
+        from ksledger import compare
+
+        self.assertTrue(hasattr(compare, "collection_history"))
+        tracks = compare.collection_history(store.load(self.root)["runs"])
+        self.assertEqual([p["id"] for p in tracks["mm"]], ["r1", "mixed", "gap", "partial"])
+        first, mixed, gap, partial = tracks["mm"]
+        self.assertIsNone(first["delta"])
+        self.assertEqual(mixed["entries"], {"PASS": 1})
+        self.assertEqual(mixed["subs"], {"PASS": 2})
+        self.assertEqual(mixed["base"], "r1")
+        self.assertEqual(mixed["delta"]["entries"], {})
+        self.assertEqual(mixed["delta"]["subs"], {"SKIP→PASS": 1})
+        self.assertEqual(mixed["delta"]["rows"][0]["name"], "first")
+        self.assertEqual(tracks["net/ipv6"][2]["delta"]["entries"], {"FAIL→PASS": 1})
+        self.assertIsNone(gap["delta"])
+        self.assertEqual(gap["base"], "net")
+        self.assertFalse(partial["complete"])
+        self.assertEqual(partial["delta"]["subs"], {"PASS→SKIP": 1})
+        self.assertFalse(partial["qualified"])
+        from ksledger import report
+
+        site = report.publish(self.root)
+        name = f"history-{report.key('mm')}.md"
+        self.assertTrue((site / name).is_file())
+        page = (site / name).read_text()
+        for text in (
+            "SKIP→PASS 1",
+            "PASS→SKIP 1",
+            "基线未调度本集合",
+            "仅供观察",
+            "mm:run.sh / first",
+            "#L6",
+        ):
+            self.assertIn(text, page)
+        self.assertNotIn("net/ipv6:a", page)
+        self.assertIn(name, (site / f"collection-r1-{report.key('mm')}.md").read_text())
+        ledger = json.loads((site / "ledger.json").read_text())
+        self.assertEqual(ledger["tracks"]["mm"][1]["delta"]["subs"], {"SKIP→PASS": 1})
+        self.assertIsNone(ledger["tracks"]["mm"][2]["delta"])
+
     def test_config_diff_and_target_scope(self):
         self.add()
         self.spec.update(
@@ -255,6 +326,11 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(call("verify")["runs"], 2)
         self.assertEqual(call("env", "v1")[0]["env"]["kernel"], "image")
         self.assertEqual(call("diff", "r1", "r2")["paired"], 2)
+        track = call("collection", "mm")
+        self.assertEqual([row["id"] for row in track], ["r1", "r2"])
+        self.assertEqual(track[-1]["delta"]["subs"], {"SKIP→PASS": 1})
+        self.assertEqual(track[-1]["change"]["what"], "Stock kit")
+        call("collection", "absent", rc=1)
         self.assertEqual(call("history", "mm:run.sh", "--sub", "first")[1]["status"], "PASS")
         self.assertEqual(call("history", "mm:run.sh", "--sub", "first")[0]["line"], 6)
         call("ingest", path, "--config", self.config, "--serial", self.serial, rc=1)

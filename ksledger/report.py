@@ -13,7 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import store
-from .compare import audit, compare, counts
+from .compare import audit, collection_history, compare, counts
 
 TEMPLATE = Path(__file__).with_name("dashboard.html")
 LABEL = {
@@ -226,6 +226,114 @@ def entry_page(site, k, runs):
     write(site / f"test-{key(k)}.md", lines + sections)
 
 
+def track_flips(d, level, status):
+    if status:
+        return status
+    if not d["paired" if level == "entries" else "paired_subs"]:
+        return "无配对"
+    return summary(d[level])
+
+
+def collection_pages(site, runs):
+    """Publish per-collection Markdown and compact summaries for offline navigation."""
+    tracks = collection_history(runs)
+    by_id = {r["id"]: r for r in runs}
+    for col, track in tracks.items():
+        slug = key(col)
+        lines = [
+            f"# {md(col)} · 改进历史",
+            "",
+            "[总览](README.md)",
+            "",
+            "按归档顺序，仅列调度过该集合的轮次。入口和子项分开统计，变化只比较登记基线上的共同身份。专项不回填全量。",
+            "",
+            "| 轮次 | 登记基线 | 计划 / 安装 | 修改 | 入口 | 可见子项 | 入口翻转 | 子项翻转 |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        details = []
+        for i, point in enumerate(track, 1):
+            rid, base, d = point["id"], point["base"], point["delta"]
+            r = by_id[rid]
+            change = r["change"]
+            caution = (
+                "未闭合 · 仅供观察"
+                if not point["complete"]
+                else "仅供观察"
+                if d and not point["qualified"]
+                else ""
+            )
+            status = (
+                "起始记录"
+                if not base
+                else "基线未调度本集合"
+                if not d
+                else "无共同判决"
+                if not d["paired"] and not d["paired_subs"]
+                else ""
+            )
+            lines.append(
+                f"| [{rid}](#r{i}) {caution} | {base or '—'} | {point['scheduled']} / {point['installed']} | {md(change['title'])} | {summary(point['entries'])} | {summary(point['subs'])} | {track_flips(d, 'entries', status)} | {track_flips(d, 'subs', status)} |"
+            )
+            details += [
+                "",
+                f"## R{i}",
+                "",
+                f"**{rid} · {md(change['title'])}** · {md(r['profile'])} · {md(r['at'])} · {caution or '入口闭合'}",
+                "",
+                f"[本轮入口](collection-{rid}-{slug}.md) · [修改原文](evidence/{rid}/changes.txt) · [配置](evidence/{rid}/config.txt) · [环境](evidence/{rid}/manifest.txt) · [串口](evidence/{rid}/serial.txt)",
+                "",
+                f"改动：{md(change['what'])}",
+                "",
+                f"动机：{md(change['why'])}",
+                "",
+            ]
+            if not d:
+                details.append(status)
+                continue
+            details.extend("> " + md(w) for w in d["warnings"])
+            details += [
+                "",
+                f"{base} → {rid} · 共同入口 {d['paired']}：{summary(d['matched_counts'][0])} → {summary(d['matched_counts'][1])}",
+                "",
+                f"共同子项 {d['paired_subs']}：{summary(d['matched_sub_counts'][0])} → {summary(d['matched_sub_counts'][1])}",
+                "",
+            ]
+            if d["rows"]:
+                details += [
+                    "| 入口 / 子项 | 改前 | 改后 | 分类 | 入口说明 |",
+                    "|---|---|---|---|---|",
+                ]
+            for x in d["rows"]:
+                k = x["entry"]
+                name = k + (" / " + x["name"] if x["name"] else "")
+                old = link(base, x["lines"][0], x["before"])
+                new = link(rid, x["lines"][1], x["after"])
+                note = change["explanation"].get(k, "—")
+                details.append(
+                    f"| [{md(name)}](test-{key(k)}.md) | {old} | {new} | {LABEL[x['category']]} | {md(note)} |"
+                )
+            for k, (before, after) in d["flag_changes"].items():
+                details += [
+                    "",
+                    f"覆盖标记 · {md(k)}：{md(', '.join(before) or '—')} → {md(', '.join(after) or '—')}",
+                ]
+            # Keep observations once in the dashboard; diff rows are derived on demand.
+            point["delta"] = {
+                k: d[k]
+                for k in (
+                    "entries",
+                    "subs",
+                    "paired",
+                    "paired_subs",
+                    "matched_counts",
+                    "matched_sub_counts",
+                )
+            }
+            point["delta"]["differences"] = len(d["rows"]) + len(d["flag_changes"])
+        write(site / f"history-{slug}.md", lines + details)
+    return tracks
+
+
 def markdown(site, data):
     runs = data["runs"]
     by_id = {r["id"]: r for r in runs}
@@ -288,7 +396,8 @@ def markdown(site, data):
             detail = [
                 f"# {md(col)} · {rid}",
                 "",
-                f"[本轮](run-{rid}.md) · [总览](README.md)",
+                f"[本轮](run-{rid}.md) · [总览](README.md)"
+                + (f" · [本集合改进历史](history-{key(col)}.md)" if col in data["tracks"] else ""),
                 "",
                 "| 测试入口与历史 | 判决 | 子项 P / F / S / 其他 | 诊断 | 本轮解释 |",
                 "|---|---|---|---|---|",
@@ -385,6 +494,7 @@ def build(root, site):
     }
     for r in data["runs"]:
         evidence(root / "runs" / r["id"], site / "evidence" / r["id"], r)
+    data["tracks"] = collection_pages(site, data["runs"])
     markdown(site, data)
     export(site, data["runs"])
     store.save(site / "ledger.json", data)

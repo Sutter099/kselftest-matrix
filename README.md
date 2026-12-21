@@ -16,11 +16,18 @@ python3 -m ksledger verify
 python3 -m ksledger list
 python3 -m ksledger diff A B
 python3 -m ksledger audit B
+python3 -m ksledger collection riscv
 python3 -m ksledger history riscv:v_initval --sub global.v_initval
 python3 -m ksledger env 7.4 --manifest-only
 ```
 
 Open `ledger/site/index.html` locally. Select a collection, entry, then subtest.
+The collection timeline includes only runs that scheduled the collection.
+Expand a change for its intent and matched before/after counts. Select the
+baseline arrow for a collection-only diff, or filter to flips or targeted runs.
+A missing baseline observation is not backfilled from the preceding row.
+The per-run Markdown collection page links to the same history. The CLI returns
+all scheduled rounds, including incomplete observations, in archive order.
 Each observed verdict links to its raw line. Compare any two runs, or follow the
 registered `base` for an intervention. `env` matches an exact run ID first, then
 all version prefixes; `--manifest-only` checks only the matched manifest against

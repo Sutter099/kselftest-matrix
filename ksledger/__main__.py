@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from . import report, store
-from .compare import audit, compare, counts
+from .compare import audit, collection_history, compare, counts
 
 
 def parser():
@@ -52,6 +52,10 @@ def parser():
     )
     p = sub.add_parser("audit")
     p.add_argument("run")
+    p = sub.add_parser(
+        "collection", help="history of a single collection and its registered comparisons"
+    )
+    p.add_argument("name")
     p = sub.add_parser("history")
     p.add_argument("entry")
     p.add_argument("--sub", help="full subtest name")
@@ -199,6 +203,30 @@ def main(argv):
             return d, 0
         if op == "list":
             return [brief(r) for r in runs], 0
+        if op == "collection":
+            track = collection_history(runs).get(args.name, [])
+            store.check(track, "no runs scheduled this collection")
+            for point in track:
+                run = by_id[point["id"]]
+                point.update(
+                    {
+                        k: run[k]
+                        for k in (
+                            "version",
+                            "platform",
+                            "at",
+                            "profile",
+                            "scope",
+                            "change",
+                            "issues",
+                            "config_diff",
+                        )
+                    }
+                )
+                point["reviews"] = [
+                    n for n in run["reviews"] if n["entry"].partition(":")[0] == args.name
+                ]
+            return track, 0
         if op == "history":
             return list(history(runs, args)), 0
         found = (
