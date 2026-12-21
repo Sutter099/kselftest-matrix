@@ -1,0 +1,97 @@
+{
+  "id": "A12",
+  "parent_run_id": "A10",
+  "compare_to": "A10",
+  "platform": "RV64 QEMU virt TCG 2 vCPU 1536 MiB",
+  "profile": "KernelCI 6af40ed0 / bounded capture / 25 s",
+  "scope": "cgroup:test_freezer",
+  "version": "7.4.0-rc7 #11",
+  "env": {
+    "kernel": "130d497bb82408734d9addff1ab211813e3b265d9955161c739b173da343ad4e",
+    "ramdisk": "fab30361c3e0201a8f639322a5e3551ea3a68fd2e27189f4857d595cdc90419d",
+    "tests": "6f150e270077ecf64596e50d5a4e0a84cb4d8c4e51e6a874c707dccc49410dc8",
+    "toolchain": "KernelCI gcc-14 selftests, local kernel build #11",
+    "cpu": "rv64,v=on,ssnpm=on",
+    "qemu": "QEMU emulator version 11.1.4",
+    "firmware": "894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0",
+    "plans": [
+      [
+        "cgroup:test_freezer"
+      ]
+    ],
+    "setup": "mount -t cgroup2 none /sys/fs/cgroup\nmount -t devpts devpts /dev/pts\nmount -t debugfs debugfs /sys/kernel/debug || echo debugfs-unavailable\nip link set lo up\nip -br addr show dev lo\nfor m in veth llc stp bridge 8021q macvlan ipvlan; do insmod /opt/$m.ko || echo module-unavailable:$m; done\ncat /proc/modules",
+    "adapter": "bd8a37ae4311e3abc098fb0a8d5ca49f6c5c504b8adee5555193efc14e7c1cdd",
+    "init": "ee7faf3fac24a2e2c609039593f1dd55420d2872c963c4253281177f72c16f28",
+    "overlay": "699f1c6553012e7474a4ff4eeba0d74eb85d541fea1027feebf91e8a8487b32f",
+    "timeout_sha256": "481b39bb01044395c67bbfd674849e3161a27952aa4166c7f48db3482f444682",
+    "source": "https://files.kernelci.org/kbuild-gcc-14-riscv-6af40ed05b429d354e3537c3/kselftest.tar.xz",
+    "overlay_files": {
+      "etc/hosts": "b69b2c741be48691edabe3771c644c70473ccd6aa8effd9f17cc07fa129917f9",
+      "lib/libbpf.so.1": "73c5dd35b311f1a3a32930488e37b27a1b6e2d12f79e3b9bc8f022453f8cad42",
+      "lib/libcom_err.so.2": "3840e75f8464dd9ffb2f22f423da45a0d3f8f7b2b8df353757ac3ae505da4886",
+      "lib/libelf.so.1": "60e6619106cc282e6c7db314cb7fcba5d7cc4ab95a199fa9232a8de1e810e782",
+      "lib/libgssapi_krb5.so.2": "f9a1a8c56db795c637db3bd18b37b6246cfeedef914eeaa6e900b1c180e82892",
+      "lib/libidn2.so.0": "997e2a3335d8ccb06ac25d19d08c4c1928665fc91aedf452c6193fac4527d0df",
+      "lib/libjq.so.1": "2dbaf28ca54002e2a6755945bbd5174e819ce64dde2fe26e31e3afb5bc9ec7dc",
+      "lib/libk5crypto.so.3": "80673604b802fdad46669e1dcac9d62fdf06cba837458ecf7e06278afae44362",
+      "lib/libkeyutils.so.1": "6d89af8c8f1612997cba24d35622d94026978cfd278d2f60e66939226f6b1a72",
+      "lib/libkrb5.so.3": "09a7185ddaab1ee92af12280e827058f766203ed8b3ab61d0263b301f8a209e3",
+      "lib/libkrb5support.so.0": "d47ee05995a212bef58aeca5b85a1ee0bf518ae0922a5043055fb11fb9331b8c",
+      "lib/libmnl.so.0": "1d360d5a289631287e54258853e9180df76ef86d2cf0341fde717d042c01b309",
+      "lib/libonig.so.5": "73c6d78ee355309bed318230af0900d02e2b67ecb444720be348afce650f6aa7",
+      "lib/libpcre2-8.so.0": "bedccc96332c59c4717802d53879d745b61a3c8c6ddcb7cd6687af2123ef2bf9",
+      "lib/libresolv.so.2": "c41633b21589eb630bee0ddff6530e96c3adbe84378ae85be49c66513d0e8e25",
+      "lib/libselinux.so.1": "30fc111b5b02ae4814760fdd9feb6f561cd463458a838acd0dba6f9a03fbc590",
+      "lib/libtirpc.so.3": "3c37f91783c0b4f80acea9c2a2f0e341924b445078173930be09f9d7bc9bd1fe",
+      "lib/libunistring.so.5": "0a5307e57e9d1ef7c001a6b19bff820f97a46fc391327a3240195d13d8d88bba",
+      "lib/libxtables.so.12": "890e3821caacaa74cb145fd544ea4e3cd2490f0fad3a2f976631123d6b10bef5",
+      "lib/libz.so.1": "617e3ca7c9caddc75842ccd60d212fcf554c8f1f73a7a0d6299166c0070e97f8",
+      "lib/libzstd.so.1": "1f1a01ce4c063ba9110d4075fd3e5ef4e108b3928e24b79bd3d1f8b4c9f9a696",
+      "opt/8021q.ko": "af11c41dc4109e7b0ab9ff1e9730f810b523b5c1642d9ea7e7ef6996edb3d67c",
+      "opt/bin/bridge": "209da86497aec6cfae3268c90eecdb48cb03ba8fe4dfae74201ccb13f41aa114",
+      "opt/bin/ethtool": "00205c026c2dde6c10d873d80b89e753e5dd5628a666cf62fbec5a1bee52d1e3",
+      "opt/bin/getconf": "ea84491e2fb809e5a6f831c608af2abeee8d25726a85dd570beea7b8bf83287a",
+      "opt/bin/ip": "3a156a84aa49b50b5e5a7f2dcb3a6791eb3491beafd8838ec6cbb4d92094b038",
+      "opt/bin/jq": "1c73b66c0e71903cc159c0d4119837ad9a143cd22e4154f94ff59493d8c5fefa",
+      "opt/bin/mktemp": "0bf7bb73e464f2c361f3f96383755859678ec937cdaebaa45b1ba0235060af3f",
+      "opt/bin/nsenter": "a915c847f799e9136335f26269447b042a820a640fdac7cbc0958d3c2b230f9f",
+      "opt/bin/nstat": "7b173c7b7966032042d39172f0675d9e10257da027a7d289c00e42f5d4dc350a",
+      "opt/bin/ping": "156e2fd3bc76b5dad102b9eb8f9280a6de8d5ea1bf60126961bfe4c1f7d6772e",
+      "opt/bin/readlink": "f61c96862e97dc24b6768a0b71100ed69fd7679e91b7c7dfa600dff58694f882",
+      "opt/bin/realpath": "783c0a3dd4a35edf5b6a1479aa8db9c531dda0c48fc3b63c111b503304ce6897",
+      "opt/bin/ss": "99906f87b2b36f20e09b7c32d487764931e604bc78c005514f1b7767feac4e01",
+      "opt/bin/taskset": "695c04ccd8a945f946abede2eb1f4827dc8bf9bcdeabf293c3b935c8a9509413",
+      "opt/bin/tc": "f3d30d2c1f172ba430c1e31ec3c40d81841ab52238a42f38f758232db5266e96",
+      "opt/bin/tr": "451f562b40858f21d1e802c129f50289ab819deb771731df1757fc0f281c236b",
+      "opt/bin/unshare": "14a40d8c78b7af9789acfe452921d657cf94de3b28b4321b5290784398cd156b",
+      "opt/bridge.ko": "0b473b71841ee5aa4bfcd550c7b8c59bf9a05965b6cc976c4eb0d7ab369cb7ab",
+      "opt/ipvlan.ko": "ba89b6c9fcb6660cffa132a7ec03acc5863326667754675ef74883040b5ba50f",
+      "opt/llc.ko": "31cd6373b31d4123adda881a11d2e6ebd66d1eef2bedb7c11baf55edb8a2fd45",
+      "opt/macvlan.ko": "fce1cf3c742e9adf761c2da43dbad83e16f1588be473b7974181cf3d8005acdf",
+      "opt/stp.ko": "e708580677bea4e69bf76f35cd937960debbe3b1be6be67d3e6135147f724e4b",
+      "opt/veth.ko": "fdcfe141d97ddc6baf4c79971acc4f874c932e6d4d212a1ed0e2691873b631ff"
+    }
+  },
+  "ramdisk_method": "BusyBox env5 + stock KernelCI suite + GNU timeout + audit init + per-trial overlay",
+  "paths": {
+    "kernel": "Image",
+    "config": "config.txt",
+    "tests": "kselftest.tar.xz",
+    "ramdisk": "A12/guest.cpio",
+    "inventory": "pkg/kselftest-list.txt"
+  },
+  "change": {
+    "kind": "environment",
+    "title": "Check freezer in an isolated guest",
+    "what": "Cold boot A10 without the preceding core, CPU and cpuset programs. Retain the 25 s entry budget.",
+    "why": "A06 passed but A10 failed test_cgfreezer_ptrace. Check if the same failure is visible in isolation; a repeat cannot establish the cause.",
+    "targets": [
+      "cgroup:test_freezer"
+    ],
+    "explanation": {
+      "cgroup:test_freezer": "A06 passed but A10 failed test_cgfreezer_ptrace. Check if the same failure is visible in isolation; a repeat cannot establish the cause."
+    }
+  },
+  "bind_guest": true,
+  "notice": "KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。"
+}

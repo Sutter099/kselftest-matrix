@@ -1,0 +1,8 @@
+{
+  "kind": "environment",
+  "title": "Supply missing UBSan runtime",
+  "what": "Add Debian riscv64 libubsan and libstdc++ to the initramfs.",
+  "why": "All four entries fail in the dynamic loader before the test body.",
+  "targets": [],
+  "explanation": {}
+}

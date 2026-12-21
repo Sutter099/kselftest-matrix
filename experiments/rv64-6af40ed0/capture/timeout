@@ -1,0 +1,11 @@
+#!/bin/sh
+# Keep the official runner and both GNU timeout invocations. Avoid an
+# abandoned child holding the result and output pipelines open indefinitely.
+if [ "$1" != --foreground ]; then exec /opt/gnu-timeout "$@"; fi
+output=/tmp/ksft-stream.$$
+rc=0
+/opt/gnu-timeout --kill-after=3 "$@" 3>&- >"$output" 2>&1 || rc=$?
+cat "$output" || exit 125
+printf '\n'
+rm -f "$output"
+exit "$rc"

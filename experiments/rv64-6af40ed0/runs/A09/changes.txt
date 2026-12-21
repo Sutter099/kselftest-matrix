@@ -1,0 +1,8 @@
+{
+  "kind": "environment",
+  "title": "Recheck the entire registry with the A08 guest",
+  "what": "Use SSNPM, cgroup2, devpts, debugfs, loopback, network modules, iproute2 and userspace utilities. Limit network batches to five entries and allow 26 concurrent guests on an unbounded host. No A05 or A07 overlay.",
+  "why": "Measure the combined change against the first closed full baseline. Preserve the per-entry timeout and include every registered entry, even if its executable is missing.",
+  "targets": [],
+  "explanation": {}
+}

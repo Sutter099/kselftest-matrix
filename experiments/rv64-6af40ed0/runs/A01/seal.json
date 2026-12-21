@@ -1,0 +1,13 @@
+{
+  "sequence": 1,
+  "previous": null,
+  "files": {
+    "manifest.json": "84e0203cf7749a5bc952bd9e35d2538e57cd2aab4a9e35b42bf5fb0b9a5594a3",
+    "config.txt": "0cce78e4372c61410e9b28a3128fb23bb9d5243e0a1a01a2e5dadf68dc11e5e1",
+    "serial.txt.gz": "cc3af84a6702fb316c94f405ead84919e9f925711ccef25bc124326e9d346b58",
+    "changes.txt": "e2916d192a8835705420ae925fb8b517ee173d27d7d18eec1cc3216f66b32ff7",
+    "recipe.json": "c55f1a14112b08f0d8819b3dd00c6974f6e7dfb569936e8cd3701b33c2e69f25",
+    "runner.stderr.txt": "9fc53605a00e7d06c266f7d282028a82458ba3256917c0e559a16fd6b9292e5d",
+    "kselftest-list.txt": "98d259afbda1a20c7aa7d4b9b9a39efb05f88635d38b139668ce98f649957159"
+  }
+}

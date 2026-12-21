@@ -1,0 +1,52 @@
+{
+  "id": "A07",
+  "parent_run_id": "A03",
+  "compare_to": "A03",
+  "platform": "RV64 QEMU virt TCG 2 vCPU 1536 MiB",
+  "profile": "KernelCI 6af40ed0 / bounded capture / 25 s",
+  "scope": "filesystems/openat2",
+  "version": "7.4.0-rc7 #11",
+  "env": {
+    "kernel": "130d497bb82408734d9addff1ab211813e3b265d9955161c739b173da343ad4e",
+    "ramdisk": "59c28203fa42d2febcb7712a7e4938004c697989d29339c306088a131086f9a7",
+    "tests": "6f150e270077ecf64596e50d5a4e0a84cb4d8c4e51e6a874c707dccc49410dc8",
+    "toolchain": "KernelCI gcc-14 selftests, local kernel build #11",
+    "cpu": "rv64,v=on",
+    "qemu": "QEMU emulator version 11.1.4",
+    "firmware": "894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0",
+    "plans": [
+      [
+        "filesystems/openat2:openat2_test",
+        "filesystems/openat2:resolve_test",
+        "filesystems/openat2:rename_attack_test",
+        "filesystems/openat2:emptypath_test"
+      ]
+    ],
+    "setup": ":",
+    "adapter": "628d90f446a55dca037a4872f64e76cfa4947f20f705fecc9f31a6db4571f938",
+    "init": "ee7faf3fac24a2e2c609039593f1dd55420d2872c963c4253281177f72c16f28",
+    "overlay": "bb9fb55e67b8b4c5d4bec52a662544a843c1915cebb60e6736ee92844ca6147f",
+    "timeout_sha256": "481b39bb01044395c67bbfd674849e3161a27952aa4166c7f48db3482f444682",
+    "source": "https://files.kernelci.org/kbuild-gcc-14-riscv-6af40ed05b429d354e3537c3/kselftest.tar.xz",
+    "overlay_files": {
+      "lib/libstdc++.so.6": "7db0ff1a7e4c7fee14fb1939d44bff2efb8be0091fcb3322941b86aa9a51260b",
+      "lib/libubsan.so.1": "1c3e9b259c03a528d15407736ccff7129346f806558bc7bb5a3a4aa40972fd5c"
+    }
+  },
+  "ramdisk_method": "BusyBox env5 + stock KernelCI suite + GNU timeout + audit init + per-trial overlay",
+  "paths": {
+    "kernel": "Image",
+    "config": "config.txt",
+    "tests": "kselftest.tar.xz",
+    "ramdisk": "A07/guest.cpio",
+    "inventory": "pkg/kselftest-list.txt"
+  },
+  "change": {
+    "kind": "environment",
+    "title": "Supply missing UBSan runtime",
+    "what": "Add Debian riscv64 libubsan and libstdc++ to the initramfs.",
+    "why": "All four entries fail in the dynamic loader before the test body."
+  },
+  "bind_guest": true,
+  "notice": "KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。"
+}

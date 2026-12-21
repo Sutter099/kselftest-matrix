@@ -1,0 +1,12 @@
+{
+  "kind": "environment",
+  "title": "Advertise pointer masking",
+  "what": "Enable QEMU ssnpm on the Vector-enabled CPU.",
+  "why": "A03 reported Failed to enable pointer masking. CONFIG_RISCV_ISA_SUPM is already enabled; test the missing execution feature.",
+  "targets": [
+    "riscv:pointer_masking"
+  ],
+  "explanation": {
+    "riscv:pointer_masking": "A03 reported Failed to enable pointer masking. CONFIG_RISCV_ISA_SUPM is already enabled; test the missing execution feature."
+  }
+}

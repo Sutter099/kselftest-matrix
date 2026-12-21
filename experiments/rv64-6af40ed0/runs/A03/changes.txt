@@ -1,0 +1,8 @@
+{
+  "kind": "baseline",
+  "title": "Full baseline with bounded capture",
+  "what": "Keep the original suite and 25 s budget. Spool test output through GNU timeout, close inherited fd 3, separate unterminated lines and isolate long entries.",
+  "why": "Previous guests with inherited writer FDs or no final newline lost runner verdicts. Establish complete baseline before adding guest tools.",
+  "targets": [],
+  "explanation": {}
+}

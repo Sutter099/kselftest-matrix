@@ -1,0 +1,174 @@
+[
+  {
+    "id": "A04",
+    "base": "A03",
+    "scope": "riscv:pointer_masking",
+    "gains": [
+      "riscv:pointer_masking"
+    ],
+    "lost": [],
+    "improved": true,
+    "streak": 0
+  },
+  {
+    "id": "A05",
+    "base": "A03",
+    "scope": "mm:ksft_soft_dirty.sh",
+    "gains": [],
+    "lost": [],
+    "improved": false,
+    "streak": 1
+  },
+  {
+    "id": "A06",
+    "base": "A03",
+    "scope": "cgroup",
+    "gains": [
+      "cgroup:test_core",
+      "cgroup:test_cpuset",
+      "cgroup:test_freezer",
+      "cgroup:test_kill",
+      "cgroup:test_pids",
+      "cgroup:test_stress.sh"
+    ],
+    "lost": [],
+    "improved": true,
+    "streak": 0
+  },
+  {
+    "id": "A07",
+    "base": "A03",
+    "scope": "filesystems/openat2",
+    "gains": [],
+    "lost": [],
+    "improved": false,
+    "streak": 1
+  },
+  {
+    "id": "A08",
+    "base": "A03",
+    "scope": "net:reuseaddr_conflict",
+    "gains": [
+      "net:reuseaddr_conflict"
+    ],
+    "lost": [],
+    "improved": true,
+    "streak": 0
+  },
+  {
+    "id": "A09",
+    "base": "A03",
+    "scope": "full",
+    "gains": [],
+    "lost": [],
+    "improved": false,
+    "streak": 1
+  },
+  {
+    "id": "A10",
+    "base": "A03",
+    "scope": "full",
+    "gains": [
+      "cgroup:test_core",
+      "cgroup:test_cpuset",
+      "cgroup:test_kill",
+      "cgroup:test_pids",
+      "cgroup:test_stress.sh",
+      "drivers/net/team:refleak.sh",
+      "kvm:arch_timer",
+      "net/af_unix:msg_oob",
+      "net/mptcp:mptcp_connect.sh",
+      "net/mptcp:mptcp_connect_checksum.sh",
+      "net/mptcp:mptcp_connect_mmap.sh",
+      "net/mptcp:mptcp_connect_splice.sh",
+      "net/mptcp:pm_netlink.sh",
+      "net:arp_ndisc_evict_nocarrier.sh",
+      "net:bind_bhash.sh",
+      "net:bind_timewait",
+      "net:bridge_vlan_dump.sh",
+      "net:broadcast_pmtu.sh",
+      "net:cmsg_so_priority.sh",
+      "net:cmsg_time.sh",
+      "net:fdb_notify.sh",
+      "net:fib_nexthop_nongw.sh",
+      "net:fq_band_pktlimit.sh",
+      "net:icmp.sh",
+      "net:ip6_tunnel.sh",
+      "net:ipv6_flowlabel.sh",
+      "net:ipv6_force_forwarding.sh",
+      "net:lwt_dst_cache_ref_loop.sh",
+      "net:msg_zerocopy.sh",
+      "net:netdev-l2addr.sh",
+      "net:netns-name.sh",
+      "net:protodown.sh",
+      "net:psock_snd.sh",
+      "net:reuseaddr_conflict",
+      "net:reuseaddr_ports_exhausted.sh",
+      "net:reuseport_addr_any.sh",
+      "net:route_localnet.sh",
+      "net:rtnetlink_notification.sh",
+      "net:run_afpackettests",
+      "net:rxtimestamp.sh",
+      "net:sk_bind_sendto_listen",
+      "net:sk_connect_zero_addr",
+      "net:sk_so_peek_off",
+      "net:srv6_end_dx4_netfilter_test.sh",
+      "net:srv6_end_dx6_netfilter_test.sh",
+      "net:srv6_hl2encap_red_l2vpn_test.sh",
+      "net:srv6_iptunnel_cache.sh",
+      "net:stress_reuseport_listen.sh",
+      "net:tcp_port_share",
+      "net:test_vxlan_vnifilter_notify.sh",
+      "net:udp_splice_checksum",
+      "net:udpgro_frglist.sh",
+      "net:udpgso.sh",
+      "net:veth.sh",
+      "riscv:pointer_masking"
+    ],
+    "lost": [
+      "drivers/net/virtio_net:basic_features.sh",
+      "net/hsr:link_faults.sh",
+      "net:gre_ipv6_lladdr.sh"
+    ],
+    "improved": true,
+    "streak": 0
+  },
+  {
+    "id": "A11",
+    "base": "A10",
+    "scope": "cgroup:test_hugetlb_memcg",
+    "gains": [
+      "cgroup:test_hugetlb_memcg"
+    ],
+    "lost": [],
+    "improved": true,
+    "streak": 0
+  },
+  {
+    "id": "A12",
+    "base": "A10",
+    "scope": "cgroup:test_freezer",
+    "gains": [],
+    "lost": [],
+    "improved": false,
+    "streak": 1
+  },
+  {
+    "id": "A13",
+    "base": "A10",
+    "scope": "net:gre_ipv6_lladdr.sh",
+    "gains": [],
+    "lost": [],
+    "improved": false,
+    "streak": 2
+  },
+  {
+    "id": "A14",
+    "base": "A10",
+    "scope": "mm:ksft_pagemap.sh",
+    "gains": [],
+    "lost": [],
+    "improved": false,
+    "streak": 3
+  }
+]

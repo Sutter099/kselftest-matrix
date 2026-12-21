@@ -1,0 +1,12 @@
+{
+  "kind": "environment",
+  "title": "Check freezer in an isolated guest",
+  "what": "Cold boot A10 without the preceding core, CPU and cpuset programs. Retain the 25 s entry budget.",
+  "why": "A06 passed but A10 failed test_cgfreezer_ptrace. Check if the same failure is visible in isolation; a repeat cannot establish the cause.",
+  "targets": [
+    "cgroup:test_freezer"
+  ],
+  "explanation": {
+    "cgroup:test_freezer": "A06 passed but A10 failed test_cgfreezer_ptrace. Check if the same failure is visible in isolation; a repeat cannot establish the cause."
+  }
+}

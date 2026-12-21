@@ -1,0 +1,12 @@
+{
+  "kind": "environment",
+  "title": "Prepare loopback and guest dependencies",
+  "what": "Add iproute2, GNU path tools, matching network modules, devpts and debugfs. Bring up lo; retain cgroup v2 and SSNPM.",
+  "why": "The baseline cannot bind 127.0.0.1. Check for a verdict with a configured loopback device.",
+  "targets": [
+    "net:reuseaddr_conflict"
+  ],
+  "explanation": {
+    "net:reuseaddr_conflict": "The baseline cannot bind 127.0.0.1. Check for a verdict with a configured loopback device."
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "id": "A04",
+  "parent_run_id": "A03",
+  "compare_to": "A03",
+  "platform": "RV64 QEMU virt TCG 2 vCPU 1536 MiB",
+  "profile": "KernelCI 6af40ed0 / bounded capture / 25 s",
+  "scope": "riscv:pointer_masking",
+  "version": "7.4.0-rc7 #11",
+  "env": {
+    "kernel": "130d497bb82408734d9addff1ab211813e3b265d9955161c739b173da343ad4e",
+    "ramdisk": "b829b0186f2fecd1f5437bd45bb86b951d914051c359441f6103cd86774e559d",
+    "tests": "6f150e270077ecf64596e50d5a4e0a84cb4d8c4e51e6a874c707dccc49410dc8",
+    "toolchain": "KernelCI gcc-14 selftests, local kernel build #11",
+    "cpu": "rv64,v=on,ssnpm=on",
+    "qemu": "QEMU emulator version 11.1.4",
+    "firmware": "894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0",
+    "plans": [
+      [
+        "riscv:pointer_masking"
+      ]
+    ],
+    "setup": ":",
+    "adapter": "628d90f446a55dca037a4872f64e76cfa4947f20f705fecc9f31a6db4571f938",
+    "init": "ee7faf3fac24a2e2c609039593f1dd55420d2872c963c4253281177f72c16f28",
+    "overlay": "8f4eb11afbc4d493795a8910876b1f67170add228be8b60998c8b001e62c1784",
+    "timeout_sha256": "481b39bb01044395c67bbfd674849e3161a27952aa4166c7f48db3482f444682",
+    "source": "https://files.kernelci.org/kbuild-gcc-14-riscv-6af40ed05b429d354e3537c3/kselftest.tar.xz",
+    "overlay_files": {}
+  },
+  "ramdisk_method": "BusyBox env5 + stock KernelCI suite + GNU timeout + audit init + per-trial overlay",
+  "paths": {
+    "kernel": "Image",
+    "config": "config.txt",
+    "tests": "kselftest.tar.xz",
+    "ramdisk": "A04/guest.cpio",
+    "inventory": "pkg/kselftest-list.txt"
+  },
+  "change": {
+    "kind": "environment",
+    "title": "Advertise pointer masking",
+    "what": "Enable QEMU ssnpm on the Vector-enabled CPU.",
+    "why": "A03 reported Failed to enable pointer masking. CONFIG_RISCV_ISA_SUPM is already enabled; test the missing execution feature.",
+    "targets": [
+      "riscv:pointer_masking"
+    ],
+    "explanation": {
+      "riscv:pointer_masking": "A03 reported Failed to enable pointer masking. CONFIG_RISCV_ISA_SUPM is already enabled; test the missing execution feature."
+    }
+  },
+  "bind_guest": true,
+  "notice": "KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。"
+}

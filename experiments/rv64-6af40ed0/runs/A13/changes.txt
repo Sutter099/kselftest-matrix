@@ -1,0 +1,12 @@
+{
+  "kind": "environment",
+  "title": "Recheck the GRE timeout without neighbouring jobs",
+  "what": "Run only the GRE address test in a cold guest with no other shards. Keep all test scenarios and the 25 s budget.",
+  "why": "A10 printed successful checks before timing out. Check whether the timeout persists without the other network tests or concurrent VMs.",
+  "targets": [
+    "net:gre_ipv6_lladdr.sh"
+  ],
+  "explanation": {
+    "net:gre_ipv6_lladdr.sh": "A10 printed successful checks before timing out. Check whether the timeout persists without the other network tests or concurrent VMs."
+  }
+}

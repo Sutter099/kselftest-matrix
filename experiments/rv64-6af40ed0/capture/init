@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+export PATH=/opt/bin:/bin:/usr/bin:/sbin:/usr/sbin LC_ALL=C HOME=/root
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/shm /root /run /var/run /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+ln -s /proc/self/fd /dev/fd
+for i in 0:stdin 1:stdout 2:stderr; do ln -s /proc/self/fd/${i%:*} /dev/${i#*:}; done
+echo 1 >/proc/sys/kernel/printk
+uname -a
+cat /proc/cmdline
+cd /ksft
+. /round.sh
+if [ "$batch" = 0 ]; then
+    printf 'IKCONFIG_SHA256 '
+    zcat /proc/config.gz | sha256sum
+    echo INSTALLED_BEGIN
+    ./run_kselftest.sh -l
+    echo INSTALLED_END
+    /usr/bin/timeout --version
+fi
+printf 'GUEST-CHECK %s ' "$batch"
+zcat /proc/config.gz | sha256sum
+sha256sum kselftest-list.txt run_kselftest.sh kselftest/runner.sh
+set --
+for e in $(cat /plans/$batch); do set -- "$@" -t "$e"; done
+rc=0
+./run_kselftest.sh -o 25 "$@" </dev/null || rc=$?
+echo "SHARD-END $batch rc=$rc"
+if [ "$batch" = "$last" ]; then echo '# KSELFTEST-DONE'; fi
+exec poweroff -f

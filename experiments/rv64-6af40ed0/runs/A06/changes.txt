@@ -1,0 +1,8 @@
+{
+  "kind": "environment",
+  "title": "Mount cgroup v2",
+  "what": "Mount the unified hierarchy at /sys/fs/cgroup before running the collection.",
+  "why": "The baseline exposes cgroup support but no mounted v2 hierarchy. Recheck controller-dependent tests.",
+  "targets": [],
+  "explanation": {}
+}

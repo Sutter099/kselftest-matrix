@@ -1,0 +1,52 @@
+{
+  "id": "A05",
+  "parent_run_id": "A04",
+  "compare_to": "A03",
+  "platform": "RV64 QEMU virt TCG 2 vCPU 1536 MiB",
+  "profile": "KernelCI 6af40ed0 / bounded capture / 25 s",
+  "scope": "mm:ksft_soft_dirty.sh",
+  "version": "7.4.0-rc7 #11",
+  "env": {
+    "kernel": "130d497bb82408734d9addff1ab211813e3b265d9955161c739b173da343ad4e",
+    "ramdisk": "cb96b8c46cb8d58578603a649174b2fec6b630dea28aa69f553ad3c7bf74358e",
+    "tests": "6f150e270077ecf64596e50d5a4e0a84cb4d8c4e51e6a874c707dccc49410dc8",
+    "toolchain": "KernelCI gcc-14 selftests, local kernel build #11",
+    "cpu": "rv64,v=on,ssnpm=on,svrsw60t59b=on",
+    "qemu": "QEMU emulator version 11.1.4",
+    "firmware": "894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0",
+    "plans": [
+      [
+        "mm:ksft_soft_dirty.sh"
+      ]
+    ],
+    "setup": ":",
+    "adapter": "628d90f446a55dca037a4872f64e76cfa4947f20f705fecc9f31a6db4571f938",
+    "init": "ee7faf3fac24a2e2c609039593f1dd55420d2872c963c4253281177f72c16f28",
+    "overlay": "d6432baf8321aa0327b9dee6bc86fd63728fde2d77ec24d7caef782bf1bd0605",
+    "timeout_sha256": "481b39bb01044395c67bbfd674849e3161a27952aa4166c7f48db3482f444682",
+    "source": "https://files.kernelci.org/kbuild-gcc-14-riscv-6af40ed05b429d354e3537c3/kselftest.tar.xz",
+    "overlay_files": {}
+  },
+  "ramdisk_method": "BusyBox env5 + stock KernelCI suite + GNU timeout + audit init + per-trial overlay",
+  "paths": {
+    "kernel": "Image",
+    "config": "config.txt",
+    "tests": "kselftest.tar.xz",
+    "ramdisk": "A05/guest.cpio",
+    "inventory": "pkg/kselftest-list.txt"
+  },
+  "change": {
+    "kind": "environment",
+    "title": "Expose Svrsw60t59b",
+    "what": "Add svrsw60t59b to the A04 CPU.",
+    "why": "A03 soft-dirty explicitly skipped despite CONFIG_MEM_SOFT_DIRTY=y. Test the extra software-reserved PTE bits; comparison also includes A04 CPU change.",
+    "targets": [
+      "mm:ksft_soft_dirty.sh"
+    ],
+    "explanation": {
+      "mm:ksft_soft_dirty.sh": "A03 soft-dirty explicitly skipped despite CONFIG_MEM_SOFT_DIRTY=y. Test the extra software-reserved PTE bits; comparison also includes A04 CPU change."
+    }
+  },
+  "bind_guest": true,
+  "notice": "KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。"
+}

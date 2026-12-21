@@ -1,0 +1,12 @@
+{
+  "kind": "environment",
+  "title": "Account hugetlb on cgroup v2",
+  "what": "Add memory_hugetlb_accounting at mount time in a fresh guest.",
+  "why": "A10 explicitly skipped for disabled memory hugetlb accounting. The guest kernel implements this mount flag.",
+  "targets": [
+    "cgroup:test_hugetlb_memcg"
+  ],
+  "explanation": {
+    "cgroup:test_hugetlb_memcg": "A10 explicitly skipped for disabled memory hugetlb accounting. The guest kernel implements this mount flag."
+  }
+}

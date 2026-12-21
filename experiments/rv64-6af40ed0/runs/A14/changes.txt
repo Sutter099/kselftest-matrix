@@ -1,0 +1,12 @@
+{
+  "kind": "environment",
+  "title": "Expose Svrsw60t59b for pagemap",
+  "what": "Add the two software-reserved PTE bits to the A10 CPU in a cold guest.",
+  "why": "A10 skipped during userfaultfd initialization. Check whether advertising the RISC-V extension suffices for the requested write-protect features.",
+  "targets": [
+    "mm:ksft_pagemap.sh"
+  ],
+  "explanation": {
+    "mm:ksft_pagemap.sh": "A10 skipped during userfaultfd initialization. Check whether advertising the RISC-V extension suffices for the requested write-protect features."
+  }
+}

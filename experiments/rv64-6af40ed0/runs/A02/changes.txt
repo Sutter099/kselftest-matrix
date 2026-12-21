@@ -1,0 +1,8 @@
+{
+  "kind": "baseline",
+  "title": "Full baseline",
+  "what": "Run all registered entries on the existing Vector-enabled image",
+  "why": "Establish the stock-suite baseline before adding guest prerequisites",
+  "targets": [],
+  "explanation": {}
+}

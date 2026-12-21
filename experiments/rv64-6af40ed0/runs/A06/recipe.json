@@ -1,0 +1,64 @@
+{
+  "id": "A06",
+  "parent_run_id": "A03",
+  "compare_to": "A03",
+  "platform": "RV64 QEMU virt TCG 2 vCPU 1536 MiB",
+  "profile": "KernelCI 6af40ed0 / bounded capture / 25 s",
+  "scope": "cgroup",
+  "version": "7.4.0-rc7 #11",
+  "env": {
+    "kernel": "130d497bb82408734d9addff1ab211813e3b265d9955161c739b173da343ad4e",
+    "ramdisk": "cf4df06dc92b55113fe41167ce2e7d6f7f4869ad670639a5773c49718400d8ba",
+    "tests": "6f150e270077ecf64596e50d5a4e0a84cb4d8c4e51e6a874c707dccc49410dc8",
+    "toolchain": "KernelCI gcc-14 selftests, local kernel build #11",
+    "cpu": "rv64,v=on",
+    "qemu": "QEMU emulator version 11.1.4",
+    "firmware": "894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0",
+    "plans": [
+      [
+        "cgroup:test_core",
+        "cgroup:test_cpu",
+        "cgroup:test_cpuset",
+        "cgroup:test_freezer"
+      ],
+      [
+        "cgroup:test_hugetlb_memcg",
+        "cgroup:test_kill",
+        "cgroup:test_kmem",
+        "cgroup:test_memcontrol"
+      ],
+      [
+        "cgroup:test_pids",
+        "cgroup:test_zswap",
+        "cgroup:test_stress.sh",
+        "cgroup:test_cpuset_prs.sh"
+      ],
+      [
+        "cgroup:test_cpuset_v1_hp.sh"
+      ]
+    ],
+    "setup": "mount -t cgroup2 none /sys/fs/cgroup",
+    "adapter": "628d90f446a55dca037a4872f64e76cfa4947f20f705fecc9f31a6db4571f938",
+    "init": "ee7faf3fac24a2e2c609039593f1dd55420d2872c963c4253281177f72c16f28",
+    "overlay": "4647cf53b9dffa33002e4e603ec0e5ca937111a4bf34c26e9b864ceaa7fd7c31",
+    "timeout_sha256": "481b39bb01044395c67bbfd674849e3161a27952aa4166c7f48db3482f444682",
+    "source": "https://files.kernelci.org/kbuild-gcc-14-riscv-6af40ed05b429d354e3537c3/kselftest.tar.xz",
+    "overlay_files": {}
+  },
+  "ramdisk_method": "BusyBox env5 + stock KernelCI suite + GNU timeout + audit init + per-trial overlay",
+  "paths": {
+    "kernel": "Image",
+    "config": "config.txt",
+    "tests": "kselftest.tar.xz",
+    "ramdisk": "A06/guest.cpio",
+    "inventory": "pkg/kselftest-list.txt"
+  },
+  "change": {
+    "kind": "environment",
+    "title": "Mount cgroup v2",
+    "what": "Mount the unified hierarchy at /sys/fs/cgroup before running the collection.",
+    "why": "The baseline exposes cgroup support but no mounted v2 hierarchy. Recheck controller-dependent tests."
+  },
+  "bind_guest": true,
+  "notice": "KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。"
+}
