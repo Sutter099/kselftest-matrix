@@ -7,7 +7,7 @@ from urllib.parse import quote
 from . import report, store
 from .compare import MISSING, category
 
-VERSION = {"schema": "ksledger.audit/1", "parser": "serial.detail/1"}
+VERSION = {"schema": "ksledger.audit/1", "parser": "serial.detail/2"}
 
 
 def identity(entry, path=()):
@@ -58,9 +58,10 @@ def results(run, catalog):
         for key, level in [("parents", "parent"), ("subs", "leaf")]:
             for item in row[key]:
                 path = item["path"]
-                if item.get("unnamed") or not path:
+                unresolved = item.get("unresolved_path")
+                if unresolved or item.get("unnamed") or not path:
                     child = f"{cid}/!unknown/{run['id']}/{item['line']}"
-                    path = [*path, "未命名"]
+                    path = ["父路径未知", *path] if unresolved and path else ["未命名"]
                 else:
                     child = identity(entry, path)
                 catalog[child] = dict(**meta, path=path)

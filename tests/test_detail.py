@@ -37,6 +37,49 @@ class DetailTests(unittest.TestCase):
         self.assertNotIn("parents", legacy)
         self.assertNotIn("path", legacy["subs"][0])
 
+    def test_standard_ktap_paths_keep_multiple_levels(self):
+        body = (
+            "# KTAP version 1",
+            "# 1..2",
+            "#   KTAP version 1",
+            "#   1..1",
+            "#     KTAP version 1",
+            "#     1..1",
+            "#     ok 1 leaf",
+            "#   ok 1 inner",
+            "# ok 1 outer",
+            "# ok 2 direct",
+        )
+        row = entry(*body)
+        self.assertEqual(row["flags"], [])
+        self.assertEqual(
+            [(s["path"], s["line"]) for s in row["subs"]],
+            [(["outer", "inner", "leaf"], 9), (["direct"], 12)],
+        )
+        self.assertEqual(
+            [(p["path"], p["start"], p["line"]) for p in row["parents"]],
+            [(["outer", "inner"], 7, 10), (["outer"], 5, 11)],
+        )
+        legacy = entry(*body, detailed=False)
+        self.assertEqual([s["name"] for s in legacy["subs"]], ["inner / leaf", "outer", "direct"])
+
+    def test_empty_nested_wrappers_are_parents_without_leaves(self):
+        row = entry(
+            "# 1..2",
+            "# # 1..1",
+            "# # # KTAP version 1",
+            "# # # 1..0 # SKIP unavailable",
+            "# # ok 1 empty # SKIP unavailable",
+            "# ok 1 outer",
+            "# ok 2 direct",
+        )
+        self.assertEqual(row["flags"], ["hidden_skip"])
+        self.assertEqual([s["path"] for s in row["subs"]], [["direct"]])
+        self.assertEqual(
+            [(p["path"], p["status"], p["start"], p["line"]) for p in row["parents"]],
+            [(["outer", "empty"], "SKIP", 5, 7), (["outer"], "PASS", 4, 8)],
+        )
+
     def test_directives_do_not_supply_a_missing_identity(self):
         row = entry(
             "# 1..4",
@@ -49,6 +92,7 @@ class DetailTests(unittest.TestCase):
         self.assertEqual((skip["status"], skip["reason"]), ("SKIP", "SKIP Vector not supported"))
         for verdict in (skip, bare, dash):
             self.assertTrue(verdict["ambiguous"])
+            self.assertTrue(verdict["unresolved_path"])
             self.assertEqual((verdict["name"], verdict["path"]), ("", []))
         self.assertEqual((named["raw"], named["reason"]), ("not ok", "UNRESOLVED why"))
         self.assertFalse(named.get("ambiguous"))
@@ -81,15 +125,44 @@ class DetailTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 row = entry("# # 1..1", "# # ok 1 x", *tail)
                 self.assertTrue(row["subs"][0].get("ambiguous"))
+                self.assertTrue(row["subs"][0].get("unresolved_path"))
                 self.assertIn("ambiguous_subtests", row["flags"])
                 self.assertEqual(row["subs"][0]["path"], ["x"])
         row = entry("# 1..1", "# # # 1..1", "# # # ok 1 x", "# ok 1 wrapper")
         self.assertTrue(row["subs"][0]["ambiguous"])
+        self.assertTrue(row["subs"][0]["unresolved_path"])
+        self.assertFalse(row["parents"][0].get("unresolved_path"))
 
     def test_duplicate_paths_retain_each_verdict_but_cannot_pair(self):
         row = entry("# 1..3", "# ok 1 one", "# not ok 2 one", "# ok 3 two")
         self.assertEqual([s["line"] for s in row["subs"]], [4, 5, 6])
         self.assertEqual([s.get("ambiguous", False) for s in row["subs"]], [True, True, False])
+        self.assertFalse(any(s.get("unresolved_path") for s in row["subs"]))
+
+    def test_repeated_parent_paths_block_every_descendant(self):
+        row = entry(
+            "# 1..3",
+            "# # 1..1",
+            "# # # 1..1",
+            "# # # ok 1 a",
+            "# # ok 1 inner",
+            "# ok 1 wrapper",
+            "# # 1..1",
+            "# # ok 1 b",
+            "# not ok 2 wrapper",
+            "# ok 3 direct",
+        )
+        self.assertEqual(
+            [p["path"] for p in row["parents"]],
+            [["wrapper", "inner"], ["wrapper"], ["wrapper"]],
+        )
+        self.assertTrue(all(p["ambiguous"] for p in row["parents"]))
+        a, b, direct = row["subs"]
+        self.assertEqual([a["path"], b["path"]], [["wrapper", "inner", "a"], ["wrapper", "b"]])
+        self.assertTrue(a["ambiguous"])
+        self.assertTrue(b["ambiguous"])
+        self.assertFalse(direct.get("ambiguous"))
+        self.assertFalse(any(s.get("unresolved_path") for s in (*row["parents"], a, b, direct)))
 
     def test_top_duplicates_do_not_elect_a_winner(self):
         lines = ["1..3", "ok 1 - mm/a", "not ok 2 - a # exit 1", "ok 3 - mm:a"]
@@ -144,8 +217,10 @@ class DetailTests(unittest.TestCase):
                 )
                 old, new = row["subs"]
                 self.assertTrue(old.get("ambiguous"))
+                self.assertTrue(old.get("unresolved_path"))
                 self.assertFalse(new.get("ambiguous"))
                 self.assertEqual(new["path"], ["wrapper", "y"])
                 self.assertIn("line 6:", " ".join(row["warnings"]))
         cut = entry("# 1..1", "# ok 1 name [truncated]")
         self.assertTrue(cut["subs"][0]["ambiguous"])
+        self.assertTrue(cut["subs"][0]["unresolved_path"])

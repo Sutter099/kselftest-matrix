@@ -11,9 +11,9 @@ BASE = """TAP version 13
 1..3
 # selftests: riscv: vector
 # 1..1
-#     KTAP version 1
-#     1..1
-#     ok 1 - initial # SKIP unavailable
+#   KTAP version 1
+#   1..1
+#   ok 1 - initial # SKIP unavailable
 # ok 1 - registers
 not ok 1 selftests: riscv: vector # exit 1
 ok 2 selftests: mm: alloc

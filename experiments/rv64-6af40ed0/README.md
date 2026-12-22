@@ -64,22 +64,58 @@ PASS entries. Only matched registered entries count. See [gate](capture/rounds.p
 
 ## Capture provenance
 
-`capture/` contains historical adapter and preparation sources, not a turnkey
-image build. Replaying the report needs none of them. Guest images, package
-cache, kernel tree and toolchains are not vendored. Artifact paths in the
-receipts are relative to the original execution workspace or identify that
-workspace. Validate hashes before reusing external inputs.
+`capture/` contains adapter and preparation sources, not a turnkey image build.
+Replaying the report needs none of them. Guest images, package cache, kernel tree
+and toolchains are not vendored. Artifact paths in the receipts are relative to
+the original execution workspace or identify that workspace. Validate hashes
+before reusing external inputs.
 
 | Attempts | Adapter snapshot | Preparation snapshot |
 |---|---|---|
 | A01 | runner30.py, recover.py | prepare01.py |
 | A02 | runner02.py | prepare02.py |
 | A03–A08 | runner03.py | prepare03.py |
-| A09 | runner.py | prepare09.py |
-| A10–A14 | runner.py | prepare.py |
+| A09 | runner.py at `688597a` | prepare09.py |
+| A10–A14 | runner.py at `688597a` | prepare.py at `688597a` |
 
 In the capture workspace the active snapshots were named `runner.py` and
-`prepare.py`. The guest used `init` and, from A03, `timeout`. The A08 overlay
-was assembled with `guest.py` from Debian riscv64 tools and modules built
-against the same kernel configuration. See `env.overlay_files` in each
-applicable recipe for the input hashes.
+`prepare.py`. To recover their exact historical contents, use
+`git show 688597aba5384d5a1145b09c4bffa373ad63e144:experiments/rv64-6af40ed0/capture/runner.py`
+or the same command with `prepare.py`. The guest used `init` and, from A03,
+`timeout`. The A08 overlay was assembled with `guest.py` from Debian riscv64
+tools and modules built against the same kernel configuration. See
+`env.overlay_files` in each applicable recipe for the input hashes.
+
+## Capture a new bound baseline
+
+Use a new archive. Old recipes identify the source tarball; new recipes
+identify the exact `tests.cpio` injected into the ramdisk. These identities
+must not be mixed in one fixed-baseline trend. The historical `rounds.py`
+belongs to the old campaign.
+
+The separate workspace needs `Image`, `config.txt`, `opensbi.bin`, `base.gz`,
+`kselftest.tar.xz` and `debs/coreutils/usr/bin/timeout`. Packaging also requires
+GNU `cpio`. The guest init and timeout wrapper come from `capture/`.
+From the repository root:
+
+```sh
+capture="$PWD/experiments/rv64-6af40ed0/capture"
+workspace=/absolute/path/to/guest-inputs
+archive="$workspace/ledger-bound"
+(
+    cd "$workspace"
+    PYTHONPATH="$capture" python3 -B -c \
+      'from prepare import prepare; prepare("B01", None, "full", "Baseline", "Pinned inputs", "Establish the fixed test set")'
+)
+python3 -B -m ksledger --root "$archive" recipe "$workspace/B01.json" \
+    --timeout 545 -- python3 -B "$capture/runner.py"
+python3 -B -S -m ksledger --root "$archive" report --baseline B01
+```
+
+Keep the prepared artifacts immutable. The adapter uses the recipe-relative
+kernel and ramdisk in QEMU and checks their digests before dispatch.
+`paths.tests` points to the full installed `/ksft` archive; the source tarball
+digest is retained separately in `env.tests_source_sha256`. The adapter rejects
+an initramfs whose last archive differs from `paths.tests`, or whose earlier
+archives already write into `/ksft`. The guest still checks the running
+configuration and the installed registration list.

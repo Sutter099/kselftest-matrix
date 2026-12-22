@@ -8,6 +8,43 @@ from examples.fixture import fixture
 from ksledger import store
 
 
+class CaseIdentityTest(unittest.TestCase):
+    def test_child_with_missing_parent_does_not_shadow_direct_result(self):
+        from ksledger import campaign, serial
+
+        tap = """1..1
+# selftests: mm: a
+# 1..1
+# ok 1 same
+# # KTAP version 1
+# # 1..1
+# # not ok 1 same
+ok 1 mm:a
+# KSELFTEST-DONE
+"""
+        result = serial.parse(
+            tap.splitlines(), ["mm:a"], done="# KSELFTEST-DONE", detailed=True
+        )
+        run = dict(
+            result,
+            id="A",
+            installed=["mm:a"],
+            planned=["mm:a"],
+            base=None,
+            complete=not result["issues"],
+            actual_serial_sha256="",
+        )
+        catalog = {}
+        cases = campaign.results(run, catalog)["cases"]
+        direct = cases["mm:a/same"]
+        self.assertEqual((direct["status"], direct["evidence"]["end"]), ("PASS", 4))
+        orphan = next(row for row in cases.values() if row["status"] == "AMBIGUOUS")
+        self.assertEqual(
+            [(row["status"], row["evidence"]["end"]) for row in orphan["observations"]],
+            [("FAIL", 7)],
+        )
+
+
 class CampaignTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

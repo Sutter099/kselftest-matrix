@@ -166,20 +166,29 @@ def inspect(folder, m, *, detailed=False) -> dict:
     done, hashes, inventory, problems = [], [], [], []
     reading = False
     inventory_seen = False
+    late_bindings = False
     line_count = 0
     raw_hash = hashlib.sha256()
 
     def lines():
-        nonlocal reading, inventory_seen, line_count
+        nonlocal reading, inventory_seen, late_bindings, line_count
         with gzip.GzipFile(str(folder / "serial.txt.gz"), "rb") as f:
             for n, raw in enumerate(f, 1):
                 text = raw.decode("utf8", "replace").replace("\r", "")
                 line_count = n
                 raw_hash.update(raw)
                 clean = text.rstrip("\n")
-                if clean.startswith("IKCONFIG_SHA256 "):
+                if clean == m["done"]:
+                    done.append(n)
+                elif done:
+                    if clean.startswith("IKCONFIG_SHA256 ") or clean in (
+                        "INSTALLED_BEGIN",
+                        "INSTALLED_END",
+                    ):
+                        late_bindings = True
+                elif clean.startswith("IKCONFIG_SHA256 "):
                     hashes.append(clean.split(" ")[1])
-                if clean == "INSTALLED_BEGIN":
+                elif clean == "INSTALLED_BEGIN":
                     if inventory_seen:
                         problems.append("repeated guest inventory")
                     inventory_seen = True
@@ -190,8 +199,6 @@ def inspect(folder, m, *, detailed=False) -> dict:
                     reading = False
                 elif reading:
                     inventory.append(clean)
-                if clean == m["done"]:
-                    done.append(n)
                 yield text
 
     result = parse(lines(), m["planned"], done=m["done"], detailed=detailed)
@@ -221,6 +228,8 @@ def inspect(folder, m, *, detailed=False) -> dict:
             problems.append(m["execution_status"])
     else:
         check(config, "no kernel symbols in config")
+    if late_bindings:
+        problems.append("guest bindings after completion marker")
     if hashes and hashes != [config_sha]:
         problems.append("guest IKCONFIG mismatch")
     if reading or inventory_seen and inventory != m["installed"]:

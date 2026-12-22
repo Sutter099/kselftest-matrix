@@ -19,6 +19,9 @@ _LOSS = re.compile(
     re.IGNORECASE,
 )
 _HEADER = re.compile(r"K?TAP version [0-9]+")
+_PREFIX = re.compile(r"(?:#\s*)+")
+_START = re.compile(r"#\s*(selftests:.*)")
+_DURATION = re.compile(r"#(\s+)duration\s+\d+s\b")
 
 
 @dataclass
@@ -63,12 +66,14 @@ class _Level:
 class _Children:
     """A wrapper prints its verdict *after* its children's prefixed output."""
 
-    def __init__(self, entry: dict):
+    def __init__(self, entry: dict, base_indent: int = 1):
         self.entry = entry
         self.subs = entry["subs"]
         self.parents = entry.get("parents", [])
         self.detailed = "parents" in entry
         self.levels: dict[int, _Level] = {}
+        self.base_indent = base_indent
+        self.indent_width = None
 
     def flag(self, name: str) -> None:
         flags = self.entry["flags"]
@@ -90,14 +95,16 @@ class _Children:
             )
 
     def _prefix(self, block: _Level, name: str) -> None:
-        for sub in self.subs[block.first_leaf :] + self.parents[block.first_parent :]:
-            if not self.detailed:
-                sub["name"] = name + " / " + sub["name"]
-            elif name:
-                sub["path"].insert(0, name)
-                sub["name"] = " / ".join(sub["path"])
-            else:
-                sub["ambiguous"] = True
+        for rows, first in ((self.subs, block.first_leaf), (self.parents, block.first_parent)):
+            for i in range(first, len(rows)):
+                sub = rows[i]
+                if not self.detailed:
+                    sub["name"] = name + " / " + sub["name"]
+                elif name:
+                    sub["path"].insert(0, name)
+                    sub["name"] = " / ".join(sub["path"])
+                else:
+                    sub.update(ambiguous=True, unresolved_path=True)
 
     def close(self, depth: int = 0) -> _Level | None:
         """Close deeper plans. Return the block awaiting its parent verdict."""
@@ -116,12 +123,26 @@ class _Children:
         if child := self.close(1):
             self._prefix(child, "")
 
+    def _depth(self, prefix: str, header: bool) -> int:
+        hashes = prefix.count("#")
+        if self.detailed:
+            # Exclude one separator per hash (three spaces on duration output).
+            # The first indented TAP line distinguishes standard two-space
+            # nesting from the older four-space convention.
+            extra = prefix.count(" ") - (self.base_indent + hashes - 1)
+            if header and hashes == 1 and extra <= 0:
+                self.indent_width = None
+            elif self.indent_width is None and extra >= 2:
+                self.indent_width = 2 if extra % 4 == 2 else 4
+            if self.indent_width == 2 or self.base_indent != 1:
+                return hashes + max(0, extra) // (self.indent_width or 4)
+        # Legacy display names are also used to validate sealed reviews.
+        return hashes + prefix.count("    ")
+
     def feed(self, text: str, line: int) -> None:
-        prefix = re.match(r"(?:#\s*)+", text)
+        prefix = _PREFIX.match(text)
         if not prefix:
             return
-        # KTAP may use four-space indentation instead of another hash.
-        depth = prefix[0].count("#") + prefix[0].count("    ")
         body = text[prefix.end() :]
         self._coverage(body)
         # ksft_exit_fail() may emit a bailout after a complete plan.
@@ -131,12 +152,13 @@ class _Children:
             return
         if not _TAP_LIKE.match(body):
             return
+        header = _HEADER.fullmatch(body) is not None
+        depth = self._depth(prefix[0], header)
         child = self.close(depth)
         result = (_OPTIONAL_NAME if self.detailed else _RESULT).fullmatch(body)
         if self.detailed and child and not result:
             self._bad(child.start, "missing inner parent verdict")
             self._prefix(child, "")
-        header = _HEADER.fullmatch(body)
         block = child
         if header and depth in self.levels:
             block = self.levels.pop(depth)
@@ -200,9 +222,9 @@ class _Children:
             if not name:
                 row["unnamed"] = True
             if not name or _LOSS.search(detail):
-                row["ambiguous"] = True
-        if child and child.first_leaf < len(self.subs):
-            self._prefix(child, name)
+                row.update(ambiguous=True, unresolved_path=True)
+        if child and (self.detailed or child.first_leaf < len(self.subs)):
+            self._prefix(child, "" if row.get("unresolved_path") else name)
             if self.detailed:
                 self.parents.append(row)
         else:
@@ -289,10 +311,25 @@ class _Manifest:
             self.issues.append(f"saw {total} top results for {len(self.planned)} planned entries")
         for key, row in self.entries.items():
             if self.detailed:
-                for items in (row["subs"], row["parents"]):
-                    paths = Counter(tuple(s["path"]) for s in items if not s.get("ambiguous"))
+                groups = row["subs"], row["parents"]
+                paths = Counter(
+                    tuple(s["path"])
+                    for items in groups
+                    for s in items
+                    if not s.get("unresolved_path")
+                )
+                repeated_parents = {
+                    tuple(p["path"])
+                    for p in row["parents"]
+                    if not p.get("unresolved_path") and paths[tuple(p["path"])] > 1
+                }
+                for items in groups:
                     for sub in items:
-                        if paths[tuple(sub["path"])] > 1:
+                        path = tuple(sub["path"])
+                        if paths[path] > 1 or (
+                            repeated_parents
+                            and any(path[:i] in repeated_parents for i in range(1, len(path)))
+                        ):
                             sub["ambiguous"] = True
                 ambiguous = any(s.get("ambiguous") for s in row["subs"])
             else:
@@ -327,9 +364,10 @@ def parse(
 
     Detailed entries include line-specific warnings, all top verdicts, and
     intermediate parents separate from subs. Match only non-ambiguous paths,
-    never display names. start..line is the observed block through its verdict;
-    raw is the TAP token before applying directives. ambiguous_top lists all
-    conflicting lines; such entries have no selected verdict.
+    never display names. unresolved_path distinguishes missing identity from
+    repeated complete paths. start..line is the observed block through its
+    verdict; raw is the TAP token before applying directives. ambiguous_top
+    lists all conflicting lines; such entries have no selected verdict.
     """
     issues: list[str] = []
     manifest = _Manifest(planned, issues, detailed)
@@ -344,13 +382,18 @@ def parse(
         text = _ANSI.sub("", raw).replace("\r", "").rstrip()
         if done is not None and text == done:
             closed = True
-        elif closed and (_TAP_LIKE.match(text) or re.match(r"#\s*selftests:", text)):
-            issues.append(f"line {line}: TAP after completion marker")
+            continue
+        if closed:
+            if _TAP_LIKE.match(text) or _START.match(text) or (
+                (prefix := _PREFIX.match(text)) and _OPTIONAL_NAME.fullmatch(text, prefix.end())
+            ):
+                issues.append(f"line {line}: TAP after completion marker")
+            continue
         # Older wrappers print the verdict first, then a duration and details.
         # Never attribute arbitrary comments to the most recent verdict.
-        if active is None and re.match(r"#\s+duration\s+\d+s\b", text):
+        if active is None and (duration := _DURATION.match(text)):
             if previous:
-                children = _Children(previous)
+                children = _Children(previous, duration[1].count(" "))
             elif children:
                 issues.append(f"line {line}: orphan duration block")
                 children.close()
@@ -360,7 +403,7 @@ def parse(
             issues.append(f"line {line}: omitted or truncated output")
             if detailed and children:
                 children.loss(line)
-        start = re.match(r"#\s*(selftests:.*)", text)
+        start = _START.match(text)
         version = _HEADER.fullmatch(text)
         if children and (start or version):
             if active:

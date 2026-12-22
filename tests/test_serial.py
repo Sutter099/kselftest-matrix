@@ -404,24 +404,27 @@ class SerialTests(unittest.TestCase):
         self.assertTrue(report["issues"])
 
     def test_indented_ktap_below_the_runner_prefix(self):
-        report = parse(
-            [
-                "TAP version 13",
-                "1..1",
-                "# selftests: mm: a",
-                "# KTAP version 1",
-                "# 1..1",
-                "#     KTAP version 1",
-                "#     1..1",
-                "#     ok 1 - check",
-                "# ok 1 - suite",
-                "ok 1 - mm/a",
-            ],
-            ["mm:a"],
-        )
-        row = report["entries"]["mm:a"]
-        self.assertEqual([s["name"] for s in row["subs"]], ["suite / check"])
-        self.assertEqual(row["flags"], [])
+        for indent, detailed in (("  ", True), ("    ", False)):
+            with self.subTest(indent=indent, detailed=detailed):
+                report = parse(
+                    [
+                        "TAP version 13",
+                        "1..1",
+                        "# selftests: mm: a",
+                        "# KTAP version 1",
+                        "# 1..1",
+                        f"# {indent}KTAP version 1",
+                        f"# {indent}1..1",
+                        f"# {indent}ok 1 - check",
+                        "# ok 1 - suite",
+                        "ok 1 - mm/a",
+                    ],
+                    ["mm:a"],
+                    detailed=detailed,
+                )
+                row = report["entries"]["mm:a"]
+                self.assertEqual([s["name"] for s in row["subs"]], ["suite / check"])
+                self.assertEqual(row["flags"], [])
 
     def test_midstream_plan_is_not_a_valid_trailing_plan(self):
         a, b = "ok 1 - mm/a", "ok 2 - mm/b"
@@ -481,6 +484,97 @@ class SerialTests(unittest.TestCase):
         )
         self.assertEqual(a["flags"], [])
         self.assertEqual((b["flags"], b["subs"], b["status"]), (["hidden_skip"], [], "FAIL"))
+
+    def test_duration_prefix_is_not_a_ktap_level(self):
+        report = parse(
+            [
+                "ok 1 - mm/a",
+                "#   duration 0s",
+                "#   KTAP version 1",
+                "#   1..1",
+                "#     KTAP version 1",
+                "#     1..1",
+                "#     ok 1 check",
+                "#   ok 1 suite",
+                "1..1",
+            ],
+            ["mm:a"],
+            detailed=True,
+        )
+        row = report["entries"]["mm:a"]
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(row["flags"], [])
+        self.assertEqual([(s["path"], s["line"]) for s in row["subs"]], [(["suite", "check"], 7)])
+        self.assertEqual(
+            [(p["path"], p["start"], p["line"]) for p in row["parents"]], [(["suite"], 5, 8)]
+        )
+
+    def test_completion_marker_freezes_duration_results(self):
+        for detailed in (False, True):
+            with self.subTest(detailed=detailed):
+                lines = [
+                    "1..1",
+                    "ok 1 - mm/a",
+                    "#   duration 0s",
+                    "#   KTAP version 1",
+                    "#   1..1",
+                    "#   ok 1 early",
+                    "\033[32m__DONE__\033[0m\r\n",
+                    "#   diagnostics only",
+                ]
+                report = parse(lines, ["mm:a"], done="__DONE__", detailed=detailed)
+                self.assertEqual(report["issues"], [])
+                late = lines + ["#   not ok 2 late", "not ok 2 - mm/a"]
+                report = parse(late, ["mm:a"], done="__DONE__", detailed=detailed)
+                self.assertEqual(
+                    report["issues"],
+                    ["line 9: TAP after completion marker", "line 10: TAP after completion marker"],
+                )
+                row = report["entries"]["mm:a"]
+                self.assertEqual((row["status"], row["line"], row["flags"]), ("PASS", 2, []))
+                self.assertEqual([(s["name"], s["line"]) for s in row["subs"]], [("early", 6)])
+
+    def test_completion_marker_does_not_allow_a_late_duration_to_start(self):
+        report = parse(
+            [
+                "1..1",
+                "ok 1 - mm/a",
+                "__DONE__",
+                "#   duration 0s",
+                "#   1..1",
+                "#   ok 1 late",
+            ],
+            ["mm:a"],
+            done="__DONE__",
+        )
+        self.assertEqual(report["issues"], ["line 6: TAP after completion marker"])
+        self.assertEqual(report["entries"]["mm:a"]["subs"], [])
+
+    def test_completion_marker_leaves_started_entry_without_verdict(self):
+        report = parse(
+            [
+                "1..1",
+                "# selftests: mm: a",
+                "# KTAP version 1",
+                "# 1..1",
+                "#   KTAP version 1",
+                "#   1..1",
+                "#   ok 1 early",
+                "__DONE__",
+                "# ok 1 late parent",
+                "ok 1 - mm/a",
+            ],
+            ["mm:a"],
+            detailed=True,
+            done="__DONE__",
+        )
+        self.assertIn("line 9: TAP after completion marker", report["issues"])
+        self.assertIn("line 10: TAP after completion marker", report["issues"])
+        row = report["entries"]["mm:a"]
+        self.assertEqual((row["status"], row["start"], row["verdicts"]), ("NO_RESULT", 2, []))
+        self.assertEqual(row["parents"], [])
+        self.assertEqual([(s["path"], s["line"]) for s in row["subs"]], [(["early"], 7)])
+        self.assertTrue(row["subs"][0]["unresolved_path"])
 
     def test_orphan_duration_block_is_not_merged_with_previous_entry(self):
         report = parse(

@@ -52,6 +52,20 @@ class LedgerTest(unittest.TestCase):
         self.serial.write_text(self.log.replace("1..2\r\n# selftests", "# selftests") + "1..2\n")
         self.assertFalse(self.add()["complete"])
 
+    def test_guest_bindings_must_precede_completion(self):
+        self.spec["bind_guest"] = True
+        frame = f"IKCONFIG_SHA256 {store.digest(self.config)}  -\n"
+        frame += "INSTALLED_BEGIN\nmm:run.sh\nnet/ipv6:a\nINSTALLED_END\n"
+        self.serial.write_bytes((self.log + frame).encode())
+        late = self.add()
+        self.assertFalse(late["complete"])
+        self.assertIn("guest bindings after completion marker", late["issues"])
+        self.assertIn("missing guest bindings", late["issues"])
+
+        self.spec["id"] = "r2"
+        self.serial.write_bytes((frame + self.log).encode())
+        self.assertTrue(self.add()["complete"])
+
     def test_invalid_inventory_frame_never_counts_as_absent(self):
         for n, frame in enumerate(
             [

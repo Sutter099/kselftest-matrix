@@ -74,10 +74,12 @@ paths and configs for sensitive data before sharing. No automatic redaction.
   no matching PASS at the same level in a comparable full **descendant** via
   `parent_run_id`; `confirmed_by` identifies the first such observation, not
   proof of patch causality. No ancestry is inferred for legacy archives.
-- Supported: numbered kselftest TAP with registration labels, prefixed nested
-  TAP/KTAP and the known duration-block wrapper. Unknown framing, unprefixed
-  nested suites, interleaved or torn serial lines, suppressed output, dynamic
-  names, duplicates and renames cannot be reliably reconstructed. Inspect
+- Supported: numbered kselftest TAP with registration labels, runner-prefixed
+  nested TAP/KTAP and the known duration-block wrapper. The completion marker
+  closes the stream: late verdicts and guest bindings are not used. A child with
+  an unresolved or duplicate parent path is not paired across runs. Unknown
+  framing, unprefixed nested suites, interleaved or torn serial lines, suppressed
+  output, dynamic names and renames cannot be reliably reconstructed. Inspect
   issues, flags, missing paths and the original lines. Do not infer hidden
   children from totals. Never treat a coverage unlock as a kernel fix.
 
