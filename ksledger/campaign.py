@@ -7,7 +7,7 @@ from urllib.parse import quote
 from . import report, store
 from .compare import MISSING, category
 
-VERSION = {"schema": "ksledger.audit/1", "parser": "serial.detail/2"}
+VERSION = {"schema": "ksledger.audit/1", "parser": "serial.detail/4"}
 
 
 def identity(entry, path=()):
@@ -24,7 +24,10 @@ def observation(run, row) -> dict:
             "start": row.get("start") or end,
             "end": end,
         }
-    return {"status": row["status"], "reason": row["reason"], "evidence": evidence}
+    item = {"status": row["status"], "reason": row["reason"], "evidence": evidence}
+    if "identity_source" in row:
+        item["identity_source"] = row["identity_source"]
+    return item
 
 
 def unavailable(status, reason) -> dict:

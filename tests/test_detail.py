@@ -63,6 +63,26 @@ class DetailTests(unittest.TestCase):
         legacy = entry(*body, detailed=False)
         self.assertEqual([s["name"] for s in legacy["subs"]], ["inner / leaf", "outer", "direct"])
 
+    def test_wrapped_child_keeps_verdicts_beyond_its_inner_plan(self):
+        row = entry(
+            "# TAP version 13",
+            "# 1..1",
+            "# # KTAP version 1",
+            "# # 1..1",
+            "# # ok 1 check #1",
+            "# # not ok 2 check #2 # TIMEOUT 25 seconds",
+            "# not ok 1 wrapper",
+        )
+        self.assertEqual(
+            [(s["path"], s["status"], s["line"]) for s in row["subs"]],
+            [
+                (["wrapper", "check #1"], "PASS", 7),
+                (["wrapper", "check #2"], "TIMEOUT", 8),
+            ],
+        )
+        self.assertIn("line 6: inner plan 1, saw 2 results", row["warnings"])
+        self.assertEqual(row["parents"][0]["path"], ["wrapper"])
+
     def test_empty_nested_wrappers_are_parents_without_leaves(self):
         row = entry(
             "# 1..2",

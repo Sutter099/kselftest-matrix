@@ -486,6 +486,8 @@ def build(root, site):
         name: store.digest(TEMPLATE.with_name(name))
         for name in (
             "serial.py",
+            "_kunit_parser.py",
+            "kunit_printer.py",
             "store.py",
             "compare.py",
             "report.py",

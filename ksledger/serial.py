@@ -5,13 +5,15 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from . import _kunit_parser as kunit
+from .kunit_printer import null_printer
+
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _OFFICIAL = re.compile(r"selftests:\s*([^:\s]+):\s*(\S+)")
 _PLAN = re.compile(r"1\.\.([0-9]{1,10})(?:\s+#\s*(.*))?")
 _VERDICT = r"(not ok|ok)\s+([0-9]{1,10})"
 _DESCRIPTION = r"\s+(?:-\s+)?(.+)"
 _RESULT = re.compile(_VERDICT + _DESCRIPTION)
-_OPTIONAL_NAME = re.compile(_VERDICT + "(?:" + _DESCRIPTION + ")?")
 _TAP_LIKE = re.compile(r"(?:(?:not )?ok\b|\d+\.\.|K?TAP version\b|Bail out!)")
 _LOSS = re.compile(
     r"\b(?:(?:lines?|bytes?) omitted|omitted \d+ (?:lines?|bytes?)|lines skipped: \d+|"
@@ -22,6 +24,20 @@ _HEADER = re.compile(r"K?TAP version [0-9]+")
 _PREFIX = re.compile(r"(?:#\s*)+")
 _START = re.compile(r"#\s*(selftests:.*)")
 _DURATION = re.compile(r"#(\s+)duration\s+\d+s\b")
+_PLAN_COMMENT = re.compile(r"(?:\s+#\s*(.*))?")
+_INLINE_COMMENT = re.compile(r"\s+#(?!\d)")
+_KUNIT_STATUS = {
+    kunit.TestStatus.SUCCESS: "PASS",
+    kunit.TestStatus.FAILURE: "FAIL",
+    kunit.TestStatus.SKIPPED: "SKIP",
+}
+# Some emitters put a stable test name after the SKIP directive. Accept only
+# documented, entry-specific name formats, not arbitrary SKIP reasons.
+_SKIP_IDENTITIES = {
+    "riscv:pointer_masking": re.compile(
+        r"SKIP (PMLEN=(?:[0-9]|1[0-6]) (?:PR_GET_TAGGED_ADDR_CTRL|constraint|validity))"
+    ),
+}
 
 
 @dataclass
@@ -40,7 +56,7 @@ class _TopPlan:
             issues.append(f"line {self.start}: top plan {self.expected}, saw {self.seen} results")
 
 
-def _status(kind: str, reason: str) -> str:
+def _status(kind: str, reason: str, default: str | None = None) -> str:
     directive = reason.upper()
     if re.match(r"(?:SKIP\s+)?TIMEOUT\b", directive):
         return "TIMEOUT"
@@ -50,7 +66,40 @@ def _status(kind: str, reason: str) -> str:
         if match[1] == "TODO":
             return "XPASS" if kind == "ok" else "XFAIL"
         return match[1]
-    return "PASS" if kind == "ok" else "FAIL"
+    return default or ("PASS" if kind == "ok" else "FAIL")
+
+
+def _inner_verdict(body: str, line: int, *, allow_unnamed: bool):
+    # Normalize only whitespace and kselftest's name/diagnostic encoding.
+    # The runner has already stripped its wrapper prefix. Keep the original
+    # name and diagnostic as evidence; KUnit owns the verdict grammar.
+    fields = 3 if body.startswith("not ") else 2
+    words = body.split(None, fields)
+    detail = words[fields] if len(words) > fields else ""
+    if not detail and not allow_unnamed:
+        return None
+    payload = detail.removeprefix("- ")
+    if payload.startswith("#"):
+        name, reason = "", payload[1:].strip()
+    elif comment := _INLINE_COMMENT.search(payload):
+        name, reason = payload[: comment.start()].rstrip(), payload[comment.end() :].strip()
+    else:
+        name, reason = payload, ""
+    normalized = " ".join(words[:fields])
+    if name:
+        # The harness uses literal hashes in parameterized names, e.g. "#1".
+        normalized += " " + name.replace("#", "\ue000")
+    if reason:
+        normalized += " # " + reason.replace("#", "\ue000")
+    match = kunit.TEST_RESULT.fullmatch(normalized)
+    if not match or len(match[2]) > 10:
+        return None
+    number = int(match[2])
+    test = kunit.Test()
+    lines = kunit.LineStream(iter(((line, normalized),)))
+    if not kunit.parse_test_result(lines, test, number, null_printer):
+        return None
+    return match[1], number, name, reason, _KUNIT_STATUS[test.status], detail
 
 
 @dataclass
@@ -66,11 +115,12 @@ class _Level:
 class _Children:
     """A wrapper prints its verdict *after* its children's prefixed output."""
 
-    def __init__(self, entry: dict, base_indent: int = 1):
+    def __init__(self, key: str, entry: dict, base_indent: int = 1):
         self.entry = entry
         self.subs = entry["subs"]
         self.parents = entry.get("parents", [])
         self.detailed = "parents" in entry
+        self.skip_identity = _SKIP_IDENTITIES.get(key) if self.detailed else None
         self.levels: dict[int, _Level] = {}
         self.base_indent = base_indent
         self.indent_width = None
@@ -152,10 +202,10 @@ class _Children:
             return
         if not _TAP_LIKE.match(body):
             return
-        header = _HEADER.fullmatch(body) is not None
+        header = bool(kunit.KTAP_START.fullmatch(body) or kunit.TAP_START.fullmatch(body))
         depth = self._depth(prefix[0], header)
         child = self.close(depth)
-        result = (_OPTIONAL_NAME if self.detailed else _RESULT).fullmatch(body)
+        result = _inner_verdict(body, line, allow_unnamed=self.detailed)
         if self.detailed and child and not result:
             self._bad(child.start, "missing inner parent verdict")
             self._prefix(child, "")
@@ -176,33 +226,39 @@ class _Children:
         plan = self.levels[depth]
         if header:
             return
-        if declaration := _PLAN.fullmatch(body):
-            if plan.expected is not None:
-                self._bad(line, "duplicate inner plan")
-            plan.plan_line = line
-            plan.expected = int(declaration[1])
-            if plan.expected == 0:
-                skip = _status("ok", declaration[2] or "") == "SKIP"
-                self.flag("hidden_skip" if skip else "empty")
-            return
+        if declaration := kunit.TEST_PLAN.match(body):
+            comment = _PLAN_COMMENT.fullmatch(body, declaration.end())
+            if comment and len(declaration[1]) <= 10:
+                if plan.expected is not None:
+                    self._bad(line, "duplicate inner plan")
+                plan.plan_line = line
+                plan.expected = int(declaration[1])
+                if plan.expected == 0:
+                    skip = _status("ok", comment[1] or "") == "SKIP"
+                    self.flag("hidden_skip" if skip else "empty")
+                return
         if not result:
             self._bad(line, f"malformed inner TAP: {body[:120]}")
             return
-        kind, number, detail = result.groups("")
+        kind, number, name, reason, default, detail = result
         plan.seen += 1
-        if int(number) != plan.seen:
+        if number != plan.seen:
             self._bad(line, f"inner number {number}, expected {plan.seen}")
-        self._record(kind, detail, child, line)
+        self._record(kind, name, reason, default, detail, child, depth, line)
 
-    def _record(self, kind: str, detail: str, child: _Level | None, line: int) -> None:
-        name, *comments = re.split(r"\s+#(?!\d)", detail, maxsplit=1)
-        reason = comments[0].strip() if comments else ""
-        if detail.startswith("#"):
-            # Legacy display uses the directive text. It isn't an audit identity.
-            reason = detail[1:].strip()
-            match = re.match(r"(?:SKIP|XFAIL|XPASS|ERROR|TODO)\s+(.+)", reason, re.IGNORECASE)
-            name = match[1] if match and not self.detailed else ""
-        status = _status(kind, reason)
+    def _record(self, kind, name, reason, default, detail, child, depth, line):
+        name_from_skip = False
+        if not name and reason:
+            if not self.detailed:
+                # Preserve legacy names used by sealed review citations.
+                match = re.match(r"(?:SKIP|XFAIL|XPASS|ERROR|TODO)\s+(.+)", reason, re.IGNORECASE)
+                if match:
+                    name = match[1]
+            elif self.skip_identity and child is None and depth == 1:
+                if match := self.skip_identity.fullmatch(reason):
+                    name = match[1]
+                    name_from_skip = True
+        status = _status(kind, reason, default)
         if status == "SKIP":
             self.flag("hidden_skip")
         if not name or name == "-":
@@ -219,6 +275,8 @@ class _Children:
                 start=child.start if child else line,
                 raw=kind,
             )
+            if name_from_skip:
+                row["identity_source"] = "skip_payload"
             if not name:
                 row["unnamed"] = True
             if not name or _LOSS.search(detail):
@@ -280,7 +338,7 @@ class _Manifest:
 
     def verdict(
         self, result: re.Match, line: int, ordinal: int, started: str | None
-    ) -> dict | None:
+    ) -> tuple[str, dict] | None:
         kind, _, detail = result.groups()
         name, _, reason = detail.partition(" #")
         if started == "" and "/" not in name and ":" not in name:
@@ -303,7 +361,7 @@ class _Manifest:
             return
         row.update(status=status, line=line, reason=reason)
         if started is None and not name.startswith("selftests:"):
-            return row
+            return key, row
         return None
 
     def finish(self, total: int) -> dict:
@@ -385,7 +443,8 @@ def parse(
             continue
         if closed:
             if _TAP_LIKE.match(text) or _START.match(text) or (
-                (prefix := _PREFIX.match(text)) and _OPTIONAL_NAME.fullmatch(text, prefix.end())
+                (prefix := _PREFIX.match(text))
+                and _inner_verdict(text[prefix.end() :], line, allow_unnamed=True)
             ):
                 issues.append(f"line {line}: TAP after completion marker")
             continue
@@ -393,7 +452,7 @@ def parse(
         # Never attribute arbitrary comments to the most recent verdict.
         if active is None and (duration := _DURATION.match(text)):
             if previous:
-                children = _Children(previous, duration[1].count(" "))
+                children = _Children(*previous, base_indent=duration[1].count(" "))
             elif children:
                 issues.append(f"line {line}: orphan duration block")
                 children.close()
@@ -432,7 +491,7 @@ def parse(
                 issues.append(f"line {line}: duplicate start for {active}")
                 continue
             row.update(start=line, status="NO_RESULT")
-            children = _Children(row)
+            children = _Children(active, row)
         elif text.startswith("#") and children:
             children.feed(text, line)
         elif result := _RESULT.fullmatch(text):

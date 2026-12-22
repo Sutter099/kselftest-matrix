@@ -82,6 +82,18 @@ paths and configs for sensitive data before sharing. No automatic redaction.
   output, dynamic names and renames cannot be reliably reconstructed. Inspect
   issues, flags, missing paths and the original lines. Do not infer hidden
   children from totals. Never treat a coverage unlock as a kernel fix.
+- Some tests print the exact case name after `# SKIP`. For
+  [`riscv:pointer_masking`](https://github.com/torvalds/linux/blob/v6.19/tools/testing/selftests/riscv/abi/pointer_masking.c),
+  the PMLEN probe uses the same label in its skip and normal branches. The
+  parser pairs those labels, records `identity_source: skip_payload`, and
+  preserves the original line. Free-text skip reasons remain unpaired.
+- Inner verdict, version and plan syntax use Linux's [KUnit parser] at
+  `29afed142d64e`. `ksledger` still tracks runner framing, original line
+  numbers, plans that overrun or end early, extended kselftest statuses and
+  cross-run identities. Outer runner verdicts are unchanged. The pinned Python
+  source is included for offline replays; see [its license](ksledger/LICENSE.kunit).
+
+[KUnit parser]: https://github.com/torvalds/linux/blob/29afed142d64e181749214072315c976f8510bd7/tools/testing/kunit/kunit_parser.py
 
 ## Read an archive
 

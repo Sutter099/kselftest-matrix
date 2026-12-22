@@ -9,6 +9,63 @@ from ksledger import store
 
 
 class CaseIdentityTest(unittest.TestCase):
+    def test_pointer_masking_skip_payload_pairs_by_name_not_ordinal(self):
+        from ksledger import campaign, serial
+
+        entry = "riscv:pointer_masking"
+        other = "riscv:other"
+        name = "PMLEN=0 PR_GET_TAGGED_ADDR_CTRL"
+        catalog = {}
+        outputs = {}
+
+        def ingest(run_id, verdicts):
+            tap = [
+                "1..2",
+                "# selftests: riscv: pointer_masking",
+                "# 1..2",
+                *verdicts,
+                "ok 1 selftests: riscv: pointer_masking",
+                "# selftests: riscv: other",
+                "# 1..1",
+                f"# ok 1 # SKIP {name}",
+                "ok 2 selftests: riscv: other",
+                "# KSELFTEST-DONE",
+            ]
+            parsed = serial.parse(tap, [entry, other], done=tap[-1], detailed=True)
+            run = dict(
+                parsed,
+                id=run_id,
+                installed=[entry, other],
+                planned=[entry, other],
+                base=None,
+                complete=not parsed["issues"],
+                actual_serial_sha256="",
+                platform="rv64",
+                profile="default",
+                env={"tests": "fixture"},
+            )
+            outputs[run_id] = campaign.results(run, catalog)
+            return run
+
+        before = ingest("A", [f"# ok 1 # SKIP {name}", "# ok 2 # SKIP dependency unavailable"])
+        after = ingest("B", ["# ok 1 another", f"# ok 2 {name}"])
+        diff = campaign.difference(before, after, outputs, catalog, {"A": {}, "B": {}})
+        observations = next(
+            row for row in diff["changes"] if row["case_id"] == campaign.identity(entry, [name])
+        )
+        self.assertEqual((observations["kind"], observations["comparable"]), ("coverage", True))
+        self.assertEqual(
+            [
+                (observations[side]["status"], observations[side]["evidence"]["end"])
+                for side in ("before", "after")
+            ],
+            [("SKIP", 4), ("PASS", 5)],
+        )
+        self.assertEqual(observations["before"]["identity_source"], "skip_payload")
+        cases = outputs["A"]["cases"]
+        self.assertNotIn(campaign.identity(other, [name]), cases)
+        self.assertNotIn(campaign.identity(entry, ["dependency unavailable"]), cases)
+
     def test_child_with_missing_parent_does_not_shadow_direct_result(self):
         from ksledger import campaign, serial
 
