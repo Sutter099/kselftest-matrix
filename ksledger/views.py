@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 from . import store
-from .campaign import lookup
+from .campaign import identity, lookup
 from .report import key
 
 LABELS = {
@@ -195,8 +195,58 @@ def overview(site, o, runs):
     )
 
 
-def run_page(site, r, result, diffs, related):
+def change_cells(row):
+    cid = row["case_id"]
+    anchor = f'<span id="{row["ref"]}">{case_link(cid)}</span>'
+    kind = row["kind"]
+    if row["comparable"]:
+        desc = labels([kind])
+    elif kind in {"scope", "unobserved", "ambiguous", "definition_changed"}:
+        desc = "不可比较 · " + labels([kind])
+    else:
+        desc = "不可比较 · 仅供观察"
+    return [anchor, status(row["before"]), status(row["after"]), desc]
+
+
+def targeted_comparison(pair, result, base, planned):
+    entries, sub_changes, outside = {}, [], []
+    for row in pair["changes"]:
+        cid = row["case_id"]
+        if row["after"]["status"] == "OUT_OF_SCOPE":
+            outside.append(row)
+        elif cid in planned:
+            entries[cid] = row
+        else:
+            sub_changes.append(row)
+
+    headers = (pair["base_run"], pair["head_run"], "观察到的变化")
+    rows = []
+    for cid in planned:
+        if cid in entries:
+            rows.append(change_cells(entries[cid]))
+        else:
+            current = result["cases"][cid]
+            before = lookup(base, current, cid)
+            rows.append([case_link(cid), status(before), status(current), "未观察到变化"])
+    active = table(["本轮调度入口", *headers], rows)
+    if sub_changes:
+        active += table(["所选入口的子项变化", *headers], map(change_cells, sub_changes))
+    excluded = (
+        details(
+            f"范围外的对照项 · {len(outside)} 条",
+            table(["入口或子项", *headers], map(change_cells, outside)),
+        )
+        if outside
+        else ""
+    )
+    return active, excluded
+
+
+def run_page(site, r, outputs, diffs, related):
     rid = r["id"]
+    result = outputs[rid]
+    targeted = r["scope"] == "targeted"
+    planned = dict.fromkeys(map(identity, result["planned"])) if targeted else None
     change = r["change"]
     folder = f"evidence/{rid}/"
     files = [
@@ -210,7 +260,10 @@ def run_page(site, r, result, diffs, related):
     files.extend(
         (name if name.endswith(".txt") else name + ".txt", name) for name in r.get("extras", [])
     )
-    body = f"<p>{escape(r['at'])} · {escape(r['platform'])} · {escape(r['version'])} · {escape(r['profile'])} · {result['execution_status']}</p>"
+    body = f"<p>{escape(r['at'])} · {escape(r['platform'])} · {escape(r['version'])} · {escape(r['profile'])} · 采集状态：{result['execution_status']}</p>"
+    if targeted:
+        outside = sum(row["status"] == "OUT_OF_SCOPE" for row in result["cases"].values())
+        body += f'<p class="muted">局部验证 · 调度 {len(planned)} 个入口 · {outside} 个固定入口不在本轮范围 · 不进入全量趋势。</p>'
     body += f"<section><b>{escape(change['kind'])}　{escape(change['what'])}</b><p>意图：{escape(change['why'])}</p><p>派生自 {run_link(r.get('parent_run_id'))}　登记对照 {run_link(r['base'])}　关联尝试：{' '.join(run_link(k) for k in related) or '—'}</p>"
     body += (
         f"<p>本轮计划 {len(r['planned'])} · {r['scope']}　"
@@ -243,6 +296,9 @@ def run_page(site, r, result, diffs, related):
             + "</h2>"
         )
         body += '<p class="warn">' + labels(pair["warnings"]) + "</p>"
+        if targeted:
+            active, excluded = targeted_comparison(pair, result, outputs[a], planned)
+            body += active
         cfg = pair["config_diff"]
         if cfg is not None:
             body += (
@@ -255,28 +311,26 @@ def run_page(site, r, result, diffs, related):
             + ("配置证据缺失，不能比较" if cfg is None else escape("\n".join(cfg)) or "无变化")
             + "</pre></section>"
         )
-        rows = []
-        for row in pair["changes"]:
-            cid = row["case_id"]
-            anchor = f'<span id="{row["ref"]}">{case_link(cid)}</span>'
-            desc = (
-                labels([row["kind"]])
-                if row["comparable"]
-                else "不可比较 · "
-                + (
-                    labels([row["kind"]])
-                    if row["kind"] in {"scope", "unobserved", "ambiguous", "definition_changed"}
-                    else "仅供观察"
-                )
+        if targeted:
+            body += excluded
+        elif pair["changes"]:
+            body += table(
+                ["入口或子项", a, rid, "观察到的变化"], map(change_cells, pair["changes"])
             )
-            rows.append([anchor, status(row["before"]), status(row["after"]), desc])
-        body += (
-            table(["入口或子项", a, rid, "观察到的变化"], rows) if rows else "<p>未观察到变化</p>"
+        else:
+            body += "<p>未观察到变化</p>"
+    observed = [
+        [case_link(cid), status(row)]
+        for cid, row in result["cases"].items()
+        if not targeted or (row["status"] != "OUT_OF_SCOPE" and (not diffs or row["path"]))
+    ]
+    if observed:
+        title = (
+            "本轮全部判决与固定入口"
+            if not targeted
+            else ("本轮观测到的子项" if diffs else "本轮调度入口与观测到的子项")
         )
-    body += "<h2>本轮全部判决与固定入口</h2>" + table(
-        ["入口或子项", "状态 · 原始证据"],
-        [[case_link(k), status(v)] for k, v in result["cases"].items()],
-    )
+        body += f"<h2>{title}</h2>" + table(["入口或子项", "状态 · 原始证据"], observed)
     page(site, f"run-{rid}.html", rid + " · " + change["title"], body)
 
 
@@ -296,7 +350,7 @@ def render(site, runs, outputs, catalog, pairs):
             if ref:
                 related[ref].append(k)
     for k, r in runs.items():
-        run_page(site, r, outputs[k], comparisons[k], related[k])
+        run_page(site, r, outputs, comparisons[k], related[k])
     latest = o["latest_comparable"]
     groups = defaultdict(list)
     children = defaultdict(list)
@@ -304,8 +358,6 @@ def render(site, runs, outputs, catalog, pairs):
         groups[meta["collection"]].append(cid)
         if meta["path"]:
             children[meta["entry"]].append(cid)
-    from .campaign import identity
-
     for cid, meta in catalog.items():
         name = meta["collection"]
         body = link(collection(name), name) + " / " + case_link(identity(meta["entry"]))

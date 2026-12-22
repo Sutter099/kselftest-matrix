@@ -142,6 +142,29 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(hashes(self.site), first)
         self.assertEqual(hashes(self.root / "runs"), sealed)
 
+    def test_targeted_page_keeps_selected_results_ahead_of_outside_scope(self):
+        self.cli()
+        pair = store.read(self.site / "diffs/A/B/diff.json")
+        selected = next(row for row in pair["changes"] if row["case_id"] == "riscv:vector")
+        outside = next(row for row in pair["changes"] if row["case_id"] == "mm:alloc")
+        page = (self.site / "run-B.html").read_text()
+        visible, separator, collapsed = page.partition('<details><summary>范围外的对照项')
+        self.assertTrue(separator)
+        self.assertIn("2 个固定入口不在本轮范围", visible)
+        self.assertIn("不进入全量趋势", visible)
+        self.assertIn(f'id="{selected["ref"]}"', visible)
+        self.assertIn('href="evidence/A/lines/1.html#L9"', visible)
+        self.assertIn('href="evidence/B/lines/1.html#L9"', visible)
+        self.assertNotIn("OUT_OF_SCOPE", visible)
+        hidden, _, tail = collapsed.partition("</details>")
+        self.assertIn(f'id="{outside["ref"]}"', hidden)
+        self.assertNotIn("OUT_OF_SCOPE", tail)
+
+        failed = (self.site / "run-D.html").read_text()
+        self.assertIn("UNOBSERVED", failed)
+        self.assertNotIn("OUT_OF_SCOPE", failed)
+
+
     def test_incompatible_and_partial_attempts(self):
         from examples.fixture import FULL
         from ksledger import recipe
