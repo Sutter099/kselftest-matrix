@@ -11,7 +11,9 @@ import time
 from functools import partial
 from pathlib import Path
 
-from binding import kernel_config, read_tests, require, verify_digest, verify_initrd
+# Permit the documented absolute-script invocation from a capture workspace.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from ksledger.qemu_binding import kernel_config, read_tests, require, verify_digest, verify_initrd
 
 
 def preflight(recipe, argv):

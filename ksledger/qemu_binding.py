@@ -150,6 +150,7 @@ def scan_cpio(src, end, *, suite):
 
 
 def read_tests(tests):
+    tests.seek(0)
     members = scan_cpio(tests, os.fstat(tests.fileno()).st_size, suite=True)
     inventory_name = GUEST_FILES[0]
     pos, size = members[inventory_name]

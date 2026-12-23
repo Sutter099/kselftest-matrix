@@ -5,11 +5,14 @@ import re
 import shutil
 import stat
 import subprocess as sp
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
-from binding import kernel_config, read_tests, require, sha, verify_digest, verify_initrd
+# Permit importing this historical preparation helper outside the checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from ksledger.qemu_binding import kernel_config, read_tests, require, sha, verify_digest, verify_initrd
 
 CAPTURE = Path(__file__).resolve().parent
 SOURCE_SHA256 = '6f150e270077ecf64596e50d5a4e0a84cb4d8c4e51e6a874c707dccc49410dc8'
