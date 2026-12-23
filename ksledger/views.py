@@ -77,7 +77,7 @@ def details(title, body):
 
 
 def page(site, file, title, body):
-    nav = '<header><nav><b>kselftest</b><a href="index.html">Overview</a><a href="runs.html">Attempts</a><a href="tests.html">Test index</a><a href="overview.json">Overview JSON</a></nav></header>'
+    nav = '<header><nav><b>kselftest</b><a href="index.html">Overview</a><a href="runs.html">Attempts</a><a href="tests.html">Test index</a><a href="README.md">Markdown</a><a href="entries.csv">Entry CSV</a><a href="subtests.csv">Child CSV</a><a href="ledger.json">Ledger JSON</a><a href="overview.json">Overview JSON</a></nav></header>'
     title = escape(title)
     (site / file).write_text(
         f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · ksledger</title><link rel="stylesheet" href="history.css">{nav}<main><h1>{title}</h1>{body}<footer>Observed changes do not establish causation. Verdicts come from archived serial output; unobserved does not mean skipped.</footer></main></html>',
@@ -171,7 +171,6 @@ def scope_label(point):
 
 def overview(site, o, runs):
     audit = o["fixed_baseline"]
-    a, b = audit["baseline"], audit["latest_comparable"]
     points = o["runs"]
     svg = chart(o)
     (site / "trend.svg").write_text(svg, encoding="utf8")
@@ -198,10 +197,13 @@ def overview(site, o, runs):
     body = f'<p>Latest attempt: {run_link(o["latest_attempt"])}</p><section><div class="plot">{svg}</div>'
     body += '<p class="muted">Every archived attempt appears in archive order. The rate is observed PASS divided by the attempt’s planned entry total (all installed entries for a full run, only the selected entries for a targeted run). Missing verdicts stay in the denominator. N/A means no usable entry verdicts. Child verdicts are not added.</p>'
     body += '<p class="muted">Circles: full runs. Diamonds: targeted runs. Open markers: incomplete evidence. Targeted rates are not full-suite results. Rates are descriptive, not like-for-like comparisons across different setups or inventories.</p></section>'
-    latest = o["latest_complete_full"]
+    latest = o["collection_run"]
+    snapshot = "latest complete full run" if o["latest_complete_full"] else "latest attempt"
     if runs[latest].get("notice"):
         body += '<p class="muted">' + escape(runs[latest]["notice"]) + "</p>"
-    body += f"<h2>Collections in the latest complete full run · {run_link(latest)}</h2>"
+    body += f"<h2>Collections in the {snapshot} · {run_link(latest)}</h2>"
+    body += "<p>" + scope_label(points[latest]) + " · " + evidence_state(points[latest]) + "</p>"
+    body += '<p class="muted">Snapshot counts include only this attempt’s planned entries, not unselected installed entries or a union of attempts.</p>'
     collections = o["collections"]
     states = tally_headers(g["counts"] for g in collections.values())
     body += table(
@@ -212,21 +214,25 @@ def overview(site, o, runs):
         ],
     )
     body += "<h2>Fixed-baseline audit</h2>"
-    total = audit["denominator"]
-    before, after = (audit["runs"][rid]["counts"].get("PASS", 0) for rid in (a, b))
-    body += f'<p>Baseline {run_link(a)} → latest comparable {run_link(b)} · PASS {before}/{total} → {after}/{total} ({audit["delta_pp"]:+.2f} percentage points)</p>'
-    body += '<p class="muted">This secondary audit uses only complete full attempts matching the baseline platform, profile, test package and installed inventory.</p>'
-    if a != b:
-        body += "<p>" + link(f"run-{b}.html#vs-{a}", "View baseline comparison →") + "</p>"
-    body += details("Audit eligibility by attempt", table(
-        ["Attempt", "Fixed-baseline audit"],
-        [(run_link(k), labels(p["excluded"]) or "Comparable") for k, p in audit["runs"].items()],
-    ))
-    pending = [(run_link(k), case_link(c)) for k, p in audit["runs"].items() for c in p["pending"]]
-    if pending:
-        body += "<h2>Targeted gains not seen again in a comparable full descendant</h2>" + table(
-            ["Attempt", "Entry or child"], pending
-        )
+    if audit:
+        a, b = audit["baseline"], audit["latest_comparable"]
+        total = audit["denominator"]
+        before, after = (audit["runs"][rid]["counts"].get("PASS", 0) for rid in (a, b))
+        body += f'<p>Baseline {run_link(a)} → latest comparable {run_link(b)} · PASS {before}/{total} → {after}/{total} ({audit["delta_pp"]:+.2f} percentage points)</p>'
+        body += '<p class="muted">This secondary audit uses only complete full attempts matching the baseline platform, profile, test package and installed inventory.</p>'
+        if a != b:
+            body += "<p>" + link(f"run-{b}.html#vs-{a}", "View baseline comparison →") + "</p>"
+        body += details("Audit eligibility by attempt", table(
+            ["Attempt", "Fixed-baseline audit"],
+            [(run_link(k), labels(p["excluded"]) or "Comparable") for k, p in audit["runs"].items()],
+        ))
+        pending = [(run_link(k), case_link(c)) for k, p in audit["runs"].items() for c in p["pending"]]
+        if pending:
+            body += "<h2>Targeted gains not seen again in a comparable full descendant</h2>" + table(
+                ["Attempt", "Entry or child"], pending
+            )
+    else:
+        body += '<p>No eligible complete full run is available for a fixed baseline. Targeted and incomplete attempts do not establish full-suite improvement.</p>'
     page(site, "index.html", "Pass rate by attempt", body)
     page(
         site,
@@ -330,7 +336,8 @@ def run_page(site, r, outputs, diffs, related):
     body = f"<p>{escape(r['at'])} · {escape(r['platform'])} · {escape(r['version'])} · {escape(r['profile'])} · Execution status: {escape(result['execution_status'])}</p>"
     if targeted:
         outside = sum(row["status"] == "OUT_OF_SCOPE" for row in result["cases"].values())
-        body += f'<p class="muted">Targeted only · {len(planned)} selected entries · {outside} fixed-baseline entries out of scope. Not a full-suite result.</p>'
+        excluded = f" · {outside} fixed-baseline entries out of scope" if outside else ""
+        body += f'<p class="muted">Targeted only · {len(planned)} selected entries{excluded}. Not a full-suite result.</p>'
     body += f"<section><b>{escape(change['kind'])} · {escape(change['what'])}</b><p>Intent: {escape(change['why'])}</p><p>Derived from {run_link(r.get('parent_run_id'))} · Registered comparison {run_link(r['base'])} · Related attempts: {' '.join(run_link(k) for k in related) or '—'}</p>"
     body += (
         f"<p>Planned entries: {len(r['planned'])} · {r['scope'].title()} · "
@@ -399,7 +406,7 @@ def run_page(site, r, outputs, diffs, related):
     ]
     if observed:
         title = (
-            "All verdicts and fixed-baseline entries"
+            "Entry and child verdicts"
             if not targeted
             else ("Observed children" if diffs else "Selected entries and observed children")
         )
@@ -461,7 +468,9 @@ def render(site, runs, outputs, catalog, pairs):
                 related[ref].append(k)
     for k, r in runs.items():
         run_page(site, r, outputs, comparisons[k], related[k])
-    latest = o["latest_complete_full"]
+    latest = o["collection_run"]
+    snapshot = "latest complete full run" if o["latest_complete_full"] else "latest attempt"
+    snapshot_label = f'{latest} ({snapshot}) · {scope_label(o["runs"][latest])} · {evidence_state(o["runs"][latest])}'
     selected = {}
     for rid, r in reversed(runs.items()):
         for entry in r["planned"]:
@@ -550,14 +559,14 @@ def render(site, runs, outputs, catalog, pairs):
             "<p>Attempts that selected this collection: "
             + " ".join(history)
             + "</p>"
-            + table(["Test history", "Path", f"{latest} (latest complete full run)"], rows)
+            + table(["Test history", "Path", snapshot_label], rows)
             + unresolved_observations(unpaired),
         )
     page(
         site,
         "tests.html",
         "Test index · All historical paths",
-        table(["Collection", "Test history", "Path", f"{latest} (latest complete full run)"], index)
+        table(["Collection", "Test history", "Path", snapshot_label], index)
         + unresolved_observations(
             (cid, catalog[cid], outputs[catalog[cid]["observed_run"]]["cases"][cid])
             for cids in unresolved.values() for cid in cids

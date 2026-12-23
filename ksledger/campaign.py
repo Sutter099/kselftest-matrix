@@ -200,17 +200,31 @@ def difference(a, b, results_by_run, catalog, configs) -> dict:
     )
 
 
-def build(root, site, *, baseline):
+def build(root, site, *, baseline=None):
     data = store.load(root, detailed=True)
-    runs = {r["id"]: r for r in data["runs"]}
-    for run in runs.values():
-        if "extras" not in run:
-            for field in ("parent_run_id", "requested_scope", "observed"):
-                run.pop(field, None)
-    store.check(baseline in runs, "unknown baseline")
-    base = runs[baseline]
-    store.check(base["scope"] == "full" and base["complete"], "need complete full baseline")
-    fixed = [identity(k) for k in base["installed"]]
+    store.check(data["runs"], "no runs")
+    runs = {
+        r["id"]: r if "extras" in r else {
+            k: v for k, v in r.items() if k not in {"parent_run_id", "requested_scope", "observed"}
+        }
+        for r in data["runs"]
+    }
+    points = report.attempts(runs.values())
+    eligible = [
+        rid for rid, point in points.items()
+        if point["scope"] == "full" and point["complete"]
+        and point["denominator"] and point["installed"] and not point["missing"]
+    ]
+    if baseline is not None:
+        store.check(baseline in runs, "unknown baseline")
+        store.check(baseline in eligible, "need complete full baseline with nonempty inventory and unambiguous entry verdicts")
+    else:
+        baseline = eligible[0] if eligible else None
+    base = runs.get(baseline)
+    fixed = [identity(k) for k in base["installed"]] if base else []
+    latest_attempt = next(reversed(runs))
+    latest_full = eligible[-1] if eligible else None
+    collection_run = latest_full or latest_attempt
     catalog = {}
     outputs = {}
     configs = {}
@@ -225,8 +239,6 @@ def build(root, site, *, baseline):
                 dest / (name + ".txt" if not name.endswith(".txt") else name),
             )
         outputs[rid] = dict(results(r, catalog), scope=r["scope"])
-    audit_points = {}
-    audit_trend = []
     pairs = {}
     for rid, r in runs.items():
         result = outputs[rid]
@@ -238,84 +250,72 @@ def build(root, site, *, baseline):
         out = site / "runs" / rid
         out.mkdir(parents=True)
         store.save(out / "results.json", result)
-        blocked = incompatible(base, r)
-        if rid != baseline and not audit_trend:
-            blocked.append("before_baseline")
-        if r["scope"] != "full":
-            blocked.append("targeted")
-        if set(r["installed"]) != set(base["installed"]):
-            blocked.append("inventory_changed")
-        if not r["complete"]:
-            blocked.append("incomplete")
-        counts = Counter(result["cases"][k]["status"] for k in fixed)
-        missing = counts["UNOBSERVED"] + counts["AMBIGUOUS"]
-        if missing or counts["OUT_OF_SCOPE"]:
-            blocked.append("coverage_gap")
-        if not blocked:
-            audit_trend.append(rid)
-        audit_points[rid] = {
-            "counts": dict(counts),
-            "missing": missing,
-            "excluded": blocked,
-            "local_gains": [],
-            "pending": [],
-            "confirmed_by": {},
-        }
         if r["base"]:
-            pair = difference(runs[r["base"]], r, outputs, catalog, configs)
-            pairs[r["base"], rid] = pair
-            if r["scope"] == "targeted":
-                audit_points[rid]["local_gains"] = [
+            pairs[r["base"], rid] = difference(runs[r["base"]], r, outputs, catalog, configs)
+    audit = None
+    if base:
+        audit_points = {}
+        audit_trend = []
+        base_inventory = set(base["installed"])
+        for rid, r in runs.items():
+            result = outputs[rid]
+            blocked = incompatible(base, r)
+            if rid != baseline and not audit_trend:
+                blocked.append("before_baseline")
+            if r["scope"] != "full":
+                blocked.append("targeted")
+            if set(r["installed"]) != base_inventory:
+                blocked.append("inventory_changed")
+            if not r["complete"]:
+                blocked.append("incomplete")
+            counts = Counter(result["cases"][k]["status"] for k in fixed)
+            missing = counts["UNOBSERVED"] + counts["AMBIGUOUS"]
+            if missing or counts["OUT_OF_SCOPE"]:
+                blocked.append("coverage_gap")
+            if not blocked:
+                audit_trend.append(rid)
+            point = audit_points[rid] = {
+                "counts": dict(counts),
+                "missing": missing,
+                "excluded": blocked,
+                "local_gains": [],
+                "pending": [],
+                "confirmed_by": {},
+            }
+            if r["base"] and r["scope"] == "targeted":
+                point["local_gains"] = [
                     x["case_id"]
-                    for x in pair["changes"]
+                    for x in pairs[r["base"], rid]["changes"]
                     if x["comparable"] and x["kind"] in {"recovered", "coverage"}
                 ]
-    latest = audit_trend[-1]
-    # Only a full descendant carrying the same observed PASS provides follow-up.
-    for rid, point in audit_points.items():
-        if not point["local_gains"]:
-            continue
-        pending = set(point["local_gains"])
-        for full in audit_trend:
-            ancestor = runs[full].get("parent_run_id")
-            while ancestor and ancestor != rid:
-                ancestor = runs[ancestor].get("parent_run_id")
-            if ancestor and not incompatible(runs[rid], runs[full]):
-                for c in sorted(pending):
-                    seen = outputs[full]["cases"].get(c, {})
-                    if seen.get("status") == "PASS" and seen.get("level") == outputs[rid]["cases"][
-                        c
-                    ].get("level"):
-                        point["confirmed_by"][c] = full
-                        pending.remove(c)
-        point["pending"] = sorted(pending)
-    if latest != baseline and (baseline, latest) not in pairs:
-        pairs[baseline, latest] = difference(base, runs[latest], outputs, catalog, configs)
-    for (a, b), pair in pairs.items():
-        folder = site / "diffs" / a / b
-        folder.mkdir(parents=True)
-        store.save(folder / "diff.json", pair)
-    summary = defaultdict(list)
-    for cid in fixed:
-        old, new = [outputs[k]["cases"][cid]["status"] for k in (baseline, latest)]
-        summary[category(old, new)].append(cid)
-    change = (audit_points[latest]["counts"].get("PASS", 0)
-              - audit_points[baseline]["counts"].get("PASS", 0))
-    points = report.attempts(runs.values())
-    latest_full = next(
-        rid for rid in reversed(points)
-        if points[rid]["scope"] == "full" and points[rid]["complete"] and not points[rid]["missing"]
-    )
-    overview = dict(
-        schema="ksledger.overview/2",
-        parser=VERSION["parser"],
-        archive_head=data["head"],
-        latest_attempt=next(reversed(runs)),
-        latest_complete_full=latest_full,
-        unit="planned_entry",
-        runs=points,
-        trend=list(runs),
-        fixed_baseline=dict(
+        latest = audit_trend[-1]
+        # Only a full descendant carrying the same observed PASS provides follow-up.
+        for rid, point in audit_points.items():
+            if not point["local_gains"]:
+                continue
+            pending = set(point["local_gains"])
+            for full in audit_trend:
+                ancestor = runs[full].get("parent_run_id")
+                while ancestor and ancestor != rid:
+                    ancestor = runs[ancestor].get("parent_run_id")
+                if ancestor and not incompatible(runs[rid], runs[full]):
+                    for c in sorted(pending):
+                        seen = outputs[full]["cases"].get(c, {})
+                        if seen.get("status") == "PASS" and seen.get("level") == outputs[rid]["cases"][
+                            c
+                        ].get("level"):
+                            point["confirmed_by"][c] = full
+                            pending.remove(c)
+            point["pending"] = sorted(pending)
+        if latest != baseline and (baseline, latest) not in pairs:
+            pairs[baseline, latest] = difference(base, runs[latest], outputs, catalog, configs)
+        summary = defaultdict(list)
+        for cid in fixed:
+            old, new = [outputs[k]["cases"][cid]["status"] for k in (baseline, latest)]
+            summary[category(old, new)].append(cid)
+        change = (audit_points[latest]["counts"].get("PASS", 0)
+                  - audit_points[baseline]["counts"].get("PASS", 0))
+        audit = dict(
             baseline=baseline,
             latest_comparable=latest,
             platform=base["platform"],
@@ -327,17 +327,32 @@ def build(root, site, *, baseline):
             trend=audit_trend,
             summary=dict(summary),
             delta_pp=round(100 * change / len(fixed), 2),
-        ),
+        )
+    for (a, b), pair in pairs.items():
+        folder = site / "diffs" / a / b
+        folder.mkdir(parents=True)
+        store.save(folder / "diff.json", pair)
+    overview = dict(
+        schema="ksledger.overview/3",
+        parser=VERSION["parser"],
+        archive_head=data["head"],
+        latest_attempt=latest_attempt,
+        latest_complete_full=latest_full,
+        collection_run=collection_run,
+        unit="planned_entry",
+        runs=points,
+        trend=list(runs),
+        fixed_baseline=audit,
     )
     groups = defaultdict(list)
-    for entry in runs[latest_full]["installed"]:
+    for entry in runs[collection_run]["planned"]:
         cid = identity(entry)
         groups[catalog[cid]["collection"]].append(cid)
     overview["collections"] = {
         name: {
-            "run_id": latest_full,
+            "run_id": collection_run,
             "ids": ids,
-            "counts": dict(Counter(outputs[latest_full]["cases"][cid]["status"] for cid in ids)),
+            "counts": dict(Counter(outputs[collection_run]["cases"][cid]["status"] for cid in ids)),
         }
         for name, ids in sorted(groups.items())
     }
@@ -345,4 +360,7 @@ def build(root, site, *, baseline):
     from .views import render
 
     render(site, {rid: report.display_metadata(r) for rid, r in runs.items()}, outputs, catalog, pairs)
-    return dict(data, current=latest_full)
+    return dict(
+        data, current=collection_run, attempts=points, baseline=baseline,
+        latest_attempt=latest_attempt, latest_complete_full=latest_full, collection_run=collection_run,
+    )

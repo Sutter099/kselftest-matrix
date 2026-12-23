@@ -44,16 +44,15 @@ def parser():
     p = sub.add_parser("annotate")
     p.add_argument("note", type=Path)
     p = sub.add_parser("verify")
-    p.add_argument("--baseline", help="verify the attempt history and its fixed-baseline audit instead of the original site")
+    p.add_argument("--baseline", help="audit baseline override; default: earliest eligible complete full run")
     p.add_argument(
         "--site",
         type=Path,
         help="verify an exported directory instead of the current snapshot",
     )
     p.add_argument("--head", help="compare against a separately trusted receipt")
-    sub.add_parser("build")
-    p = sub.add_parser("report", help="rebuild the attempt history and fixed-baseline audit from sealed runs")
-    p.add_argument("--baseline", required=True, help="complete full run for the secondary audit")
+    p = sub.add_parser("report", help="rebuild the unified site from sealed runs, with optional fixed-baseline audit")
+    p.add_argument("--baseline", help="audit baseline override; default: earliest eligible complete full run")
     p = sub.add_parser("diff")
     p.add_argument("before")
     p.add_argument("after")
@@ -168,6 +167,7 @@ def main(argv):
         from . import recipe
 
         run = recipe.run(root, args.spec, tail, args.timeout)
+        report.publish(root)
         rc = 0 if run["complete"] else 2
         return dict(brief(run), execution_status=run["execution_status"]), rc
     store.check(bool(tail) == (op == "capture"), "only capture requires a command after --")
@@ -181,9 +181,7 @@ def main(argv):
         return result, 0
     if op == "report":
         site = report.publish(root, baseline=args.baseline)
-        return {"site": str(site), "baseline": args.baseline}, 0
-    if op == "build":
-        return {"site": str(report.publish(root))}, 0
+        return {"site": str(site)}, 0
     spec = None
     if op in ("capture", "ingest"):
         spec = prepare(args)

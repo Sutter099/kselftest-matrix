@@ -64,6 +64,59 @@ class RecipeTest(unittest.TestCase):
         )
         return recipe.run(self.root, self.path, [sys.executable, "-c", script], timeout)
 
+    def test_recipe_cli_publishes_same_site_without_a_full_baseline(self):
+        from ksledger.__main__ import main
+        from ksledger.report import key
+
+        for rid, scope, tap in (
+            ("A", "mm:a", TAP),
+            ("B", "mm:b", b"1..1\n# selftests: mm: b\n# 1..2\n# ok 1 first\n# ok 2 second\nok 1 selftests: mm: b\n# KSELFTEST-DONE\n"),
+        ):
+            self.spec.update(id=rid, scope=scope, compare_to="A" if rid == "B" else None)
+            self.path.write_text(json.dumps(self.spec))
+            result, rc = main([
+                "--root", str(self.root), "recipe", str(self.path), "--timeout", "5", "--",
+                sys.executable, "-c", f"import sys; sys.stdout.buffer.write({tap!r})",
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(result["complete"])
+            self.assertTrue((self.root / "site/index.html").is_file())
+        site = self.root / "site"
+        overview = store.read(site / "overview.json")
+        self.assertIsNone(overview["fixed_baseline"])
+        self.assertIsNone(overview["latest_complete_full"])
+        self.assertEqual(overview["collection_run"], "B")
+        self.assertEqual(overview["collections"]["mm"]["ids"], ["mm:b"])
+        self.assertEqual(overview["runs"]["A"]["denominator"], 1)
+        self.assertEqual(overview["runs"]["B"]["denominator"], 1)
+        self.assertEqual(store.read(site / "ledger.json")["current"], "B")
+        for name in ("README.md", "entries.csv", "subtests.csv", "runs.html", "run-B.html",
+                     f"case-{key('mm:b/first')}.html"):
+            self.assertTrue((site / name).is_file(), name)
+        sealed = {p: store.digest(p) for p in (self.root / "runs").rglob("*") if p.is_file()}
+        snapshot = {p.relative_to(site): store.digest(p) for p in site.rglob("*") if p.is_file()}
+        published, rc = main(["--root", str(self.root), "report"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(published["site"], str(site))
+        self.assertEqual({p.relative_to(site): store.digest(p) for p in site.rglob("*") if p.is_file()}, snapshot)
+        verified, rc = main(["--root", str(self.root), "verify"])
+        self.assertEqual((rc, verified["runs"], verified["current"]), (0, 2, "B"))
+        self.assertEqual({p: store.digest(p) for p in sealed}, sealed)
+        self.assertFalse((self.root / "history").exists())
+        self.spec.update(id="C", scope="mm:a", compare_to="A")
+        self.path.write_text(json.dumps(self.spec))
+        failed, rc = main([
+            "--root", str(self.root), "recipe", str(self.path), "--timeout", "5", "--",
+            sys.executable, "-c", "print('1..1\\n# selftests: mm: a\\n# KSELFTEST-DONE')",
+        ])
+        self.assertEqual(rc, 2)
+        self.assertFalse(failed["complete"])
+        incomplete = store.read(site / "overview.json")
+        self.assertEqual(incomplete["collection_run"], "C")
+        self.assertIsNone(incomplete["runs"]["C"]["pass_rate"])
+        self.assertTrue((site / "run-C.html").exists())
+        self.assertEqual(main(["--root", str(self.root), "verify"])[1], 0)
+
     def test_targeted_run_archives_inputs_and_only_stdout_once(self):
         self.spec["paths"].update(patch="x.patch", fragment="x.conf", build_log="build")
         (self.d / "x.patch").write_text("diff\n")

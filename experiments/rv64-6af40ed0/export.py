@@ -1,4 +1,4 @@
-"""Render GitHub tables from the verified static audit. No guest or log parsing."""
+"""Render GitHub tables from the static report. No guest or log parsing."""
 import json
 from pathlib import Path
 from shutil import copyfile
@@ -7,13 +7,14 @@ ROOT = Path(__file__).resolve().parent
 
 
 def render(root=ROOT):
-    site = root / 'history'
+    site = root / 'site'
     o = json.loads((site / 'overview.json').read_bytes())
+    collection = o['collection_run']
     audit = o['fixed_baseline']
-    a, b = audit['baseline'], audit['latest_comparable']
-    latest = o['latest_complete_full']
+    audit_runs = (audit['baseline'], audit['latest_comparable']) if audit else ()
+    entry_runs = tuple(dict.fromkeys(audit_runs)) if audit and collection == audit_runs[-1] else (collection,)
     states = {rid: json.loads((site / 'runs' / rid / 'results.json').read_bytes())['cases']
-              for rid in dict.fromkeys((a, b, latest))}
+              for rid in dict.fromkeys((collection, *audit_runs))}
     head = ['# Pass rate by attempt', '',
             'Archive order. PASS is divided by each attempt’s planned entry total. Targeted rates are '
             'not full-suite results. Missing verdicts stay in the denominator; N/A means no usable entry verdicts.', '',
@@ -30,14 +31,22 @@ def render(root=ROOT):
         head.append(f'| [{rid}](runs/{rid}/manifest.json) | {row["version"]} | {row["scope"].title()} | '
                     f'{evidence} | {row["counts"].get("PASS", 0)} | {row["denominator"]} | '
                     f'{row["installed"]} | {row["missing"]} | {rate} | {inputs} |')
-    head.extend(['', f'## Collections in the latest complete full run · {latest}', ''])
+    collection_label = 'latest complete full run' if o['latest_complete_full'] is not None else 'latest archived attempt'
+    collection_note = ('No complete full run is available. Counts and entries cover only this attempt’s '
+                       'selected entries, not a union of attempts or a complete full-suite result.'
+                       if o['latest_complete_full'] is None else '')
+    head.extend(['', f'## Collections in the {collection_label} · {collection}', ''])
+    if collection_note:
+        head.extend([collection_note, ''])
     statuses = ['PASS', 'FAIL', 'SKIP', 'TIMEOUT', 'XFAIL']
     statuses += sorted(set().union(*(r['counts'] for r in o['collections'].values())) - set(statuses))
     head += ['| # | Collection | ' + ' | '.join(statuses) + ' | Details |',
              '|---:|---|' + '---:|' * len(statuses) + '---|']
-    entries = [f'# Registered entries · {a} → {b}' if latest == b else f'# Registered entries · {latest}', '',
+    entries = [f'# Registered entries · {" → ".join(entry_runs)}', '',
                'Line numbers refer to each decompressed `serial.txt.gz`. '
                'Use the static site for subtests, reasons and other attempts.', '']
+    if collection_note:
+        entries.extend([collection_note, ''])
 
     def append_collection(name, ids, rids, anchor):
         entries.extend([f'## {anchor}', '', f'**{name}** · [All collections](SUMMARY.md)', '',
@@ -52,12 +61,18 @@ def render(root=ROOT):
     for n, (name, row) in enumerate(sorted(o['collections'].items()), 1):
         numbers = ' | '.join(str(row['counts'].get(s, 0)) for s in statuses)
         head.append(f'| {n} | `{name}` | {numbers} | [Open](ENTRIES.md#c{n}) |')
-        append_collection(name, row['ids'], (a, b) if a != b and latest == b else (latest,), f'c{n}')
-    head += ['', '## Fixed-baseline audit', '',
-             f'Baseline {a} · latest comparable {b} · fixed denominator: {audit["denominator"]} entries. '
-             f'PASS change: {audit["delta_pp"]:+.2f} percentage points.', '',
-             '[Audit and limitations](README.md) · [Source](overview.json)']
-    if latest != b:
+        append_collection(name, row['ids'], entry_runs, f'c{n}')
+    head += ['', '## Fixed-baseline audit', '']
+    if audit:
+        a, b = audit_runs
+        head += [f'Baseline {a} · latest comparable {b} · fixed denominator: {audit["denominator"]} entries. '
+                 f'PASS change: {audit["delta_pp"]:+.2f} percentage points.', '']
+    else:
+        head += ['Unavailable: no eligible complete full run can serve as a baseline. '
+                 'The attempt table and collection results remain available; '
+                 'no fixed-cohort comparison or gain is claimed.', '']
+    head += ['[Audit and limitations](README.md) · [Source](overview.json)']
+    if audit and collection != b:
         head += ['', '[Fixed-baseline entry pairs](ENTRIES.md#fixed-baseline-entry-pairs)']
         entries += ['## Fixed-baseline entry pairs', '', f'Baseline {a} → latest comparable {b}', '']
         by_collection = {}

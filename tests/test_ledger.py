@@ -297,7 +297,32 @@ class LedgerTest(unittest.TestCase):
         report.publish(self.root)
         report.verify(self.root)
 
-    def test_english_original_site_preserves_evidence_and_exports_attempt_rates(self):
+    def test_publish_retires_only_managed_history_and_keeps_one_verified_site(self):
+        from ksledger import report
+
+        self.add()
+        versions = self.root / ".reports"
+        versions.mkdir()
+        old = versions / "history-snapshot-old"
+        old.mkdir()
+        (old / "index.html").write_text("obsolete report")
+        history = self.root / "history"
+        history.symlink_to(old.relative_to(self.root))
+        site = report.publish(self.root)
+        self.assertEqual(site, self.root / "site")
+        self.assertFalse(history.is_symlink())
+        self.assertFalse(old.exists())
+        self.assertTrue((site / "runs.html").is_file())
+        report.verify(self.root)
+        unrelated = self.tmp / "user-history"
+        unrelated.mkdir()
+        (unrelated / "keep.txt").write_text("user data")
+        history.symlink_to(unrelated)
+        report.publish(self.root)
+        self.assertTrue(history.is_symlink())
+        self.assertEqual((history / "keep.txt").read_text(), "user data")
+
+    def test_english_site_preserves_evidence_and_exports_attempt_rates(self):
         from examples.fixture import LEGACY_NOTICE
         from ksledger import report
 

@@ -175,9 +175,9 @@ class CampaignTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         fixture(self.root)
-        self.site = self.root / "history"
+        self.site = self.root / "site"
 
-    def cli(self, baseline="A", seed="0", rc=0):
+    def cli(self, baseline=None, seed="0", rc=0):
         out = subprocess.run(
             [
                 sys.executable,
@@ -188,8 +188,7 @@ class CampaignTest(unittest.TestCase):
                 "--root",
                 str(self.root),
                 "report",
-                "--baseline",
-                baseline,
+                *(["--baseline", baseline] if baseline is not None else []),
             ],
             check=False,
             capture_output=True,
@@ -211,6 +210,9 @@ class CampaignTest(unittest.TestCase):
         self.cli()
         o = store.read(self.site / "overview.json")
         audit = o["fixed_baseline"]
+        self.assertEqual(o["schema"], "ksledger.overview/3")
+        self.assertEqual(audit["baseline"], "A")
+        self.assertEqual((o["latest_complete_full"], o["collection_run"]), ("C", "C"))
         self.assertEqual(audit["trend"], ["A", "C"])
         self.assertEqual((o["latest_attempt"], audit["latest_comparable"]), ("D", "C"))
         self.assertEqual(audit["denominator"], 3)
@@ -269,6 +271,9 @@ class CampaignTest(unittest.TestCase):
         self.assertIn(case, run)
         self.assertIn("CONFIG_V: n → y", run)
         self.assertIn("build_failed", (self.site / "run-D.html").read_text())
+        for filename in ("README.md", "entries.csv", "subtests.csv", "ledger.json"):
+            self.assertIn(f'href="{filename}"', run)
+            self.assertTrue((self.site / filename).is_file())
         self.cli(seed="42")
         self.assertEqual(hashes(self.site), first)
         self.assertEqual(hashes(self.root / "runs"), sealed)
@@ -341,6 +346,7 @@ class CampaignTest(unittest.TestCase):
             store.save(path, spec)
             recipe.run(self.root, path, [sys.executable, "-c", f"print({tap!r},end='')"], 5)
         self.cli()
+        self.cli("cut", rc=1)
         o = store.read(self.site / "overview.json")
         points = o["runs"]
         audit = o["fixed_baseline"]
@@ -358,6 +364,9 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(points["cut"]["missing"], 2)
         self.assertIn("inventory_changed", points["expanded"]["changes_since_previous"])
         self.assertIn("inventory_changed", points["skip"]["changes_since_previous"])
+        self.assertEqual(o["collection_run"], "skip")
+        self.assertEqual(o["collections"]["mm"]["counts"], {"FAIL": 1, "SKIP": 1})
+        self.assertNotIn("added", o["collections"])
         self.assertEqual(audit["trend"], ["A", "C", "skip"])
         self.assertIn("platform", audit["runs"]["other"]["excluded"])
         self.assertIn("test_definition", audit["runs"]["changed"]["excluded"])
@@ -481,7 +490,7 @@ class CampaignTest(unittest.TestCase):
                 self.assertIn(f'href="run-{rid}.html#obs-', text)
                 self.assertNotIn("!unknown", text)
 
-    def test_english_history_and_colored_collection_numbers(self):
+    def test_english_report_and_colored_collection_numbers(self):
         self.cli("C")
         overview = store.read(self.site / "overview.json")
         self.assertEqual(overview["trend"], ["A", "B", "C", "D"])
@@ -500,7 +509,7 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(source.read_bytes(), manifest.read_bytes())
         self.assertIn("安装清单", manifest.read_text())
 
-    def test_verify_published_history(self):
+    def test_verify_published_report(self):
         self.cli()
 
         def verify():
@@ -540,3 +549,215 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(
             store.read(self.site / "diffs/A/B/diff.json")["changes"][0]["case_id"], "mm:alloc"
         )
+
+
+class OptionalBaselineTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.site = self.root / "site"
+        (self.root / "config.txt").write_text("CONFIG_FIXTURE=y\n")
+        (self.root / "asset").write_text("fixture asset")
+        (self.root / "inventory").write_text("mm:a\nriscv:b\nunused:c\n")
+
+    def capture(self, rid, scope, tap, *, base=None):
+        from ksledger import recipe
+
+        path = self.root / "recipe.json"
+        store.save(path, {
+            "id": rid, "version": "fixture-1", "platform": "synthetic", "profile": "default",
+            "scope": scope, "compare_to": base, "parent_run_id": base,
+            "env": {"kernel": "fixture", "tests": "fixture", "ramdisk": "fixture", "toolchain": "fixture"},
+            "paths": {
+                "kernel": "asset", "tests": "asset", "ramdisk": "asset",
+                "config": "config.txt", "inventory": "inventory",
+            },
+            "change": {"kind": "retest", "title": rid, "what": "Replay", "why": "Observe verdicts"},
+        })
+        return recipe.run(self.root, path, [sys.executable, "-c", f"print({tap!r}, end='')"], 5)
+
+    def export(self):
+        from runpy import run_path
+
+        path = Path(__file__).resolve().parents[1] / "experiments/rv64-6af40ed0/export.py"
+        run_path(str(path))["render"](self.root)
+        return (self.root / "SUMMARY.md").read_text(), (self.root / "ENTRIES.md").read_text()
+
+    def test_empty_archive_is_rejected_before_rendering(self):
+        from ksledger import campaign
+
+        with self.assertRaisesRegex(ValueError, "no runs"):
+            campaign.build(self.root, self.site)
+        self.assertFalse(self.site.exists())
+
+    def test_disjoint_targeted_attempts_keep_individual_denominators_and_latest_snapshot(self):
+        from ksledger import report
+
+        self.capture("B01", "mm:a", "1..1\n# selftests: mm: a\n# 1..1\n# ok 1 alpha\n"
+                     "ok 1 selftests: mm: a\n# KSELFTEST-DONE\n")
+        self.capture("B02", "riscv:b", "1..1\nok 1 selftests: riscv: b\n# KSELFTEST-DONE\n", base="B01")
+        data = report.build(self.root, self.site)
+        o = store.read(self.site / "overview.json")
+        self.assertIsNone(o["fixed_baseline"])
+        self.assertIsNone(o["latest_complete_full"])
+        self.assertEqual((o["latest_attempt"], o["collection_run"], data["current"]), ("B02", "B02", "B02"))
+        self.assertEqual(o["trend"], ["B01", "B02"])
+        self.assertEqual([
+            (p["counts"], p["denominator"], p["installed"], p["pass_rate"])
+            for p in o["runs"].values()
+        ], [({"PASS": 1}, 1, 3, 100.0), ({"PASS": 1}, 1, 3, 100.0)])
+        self.assertEqual(o["collections"], {
+            "riscv": {"run_id": "B02", "ids": ["riscv:b"], "counts": {"PASS": 1}},
+        })
+        self.assertEqual([r["id"] for r in data["runs"]], ["B01", "B02"])
+        self.assertEqual(data["runs"][0]["entries"]["mm:a"]["subs"][0]["path"], ["alpha"])
+        self.assertEqual(store.read(self.site / "ledger.json")["current"], "B02")
+        pair = store.read(self.site / "diffs/B01/B02/diff.json")
+        self.assertEqual({r["case_id"] for r in pair["changes"]}, {"mm:a", "mm:a/alpha", "riscv:b"})
+        self.assertTrue(all(r["kind"] == "scope" and not r["comparable"] for r in pair["changes"]))
+        page = (self.site / "index.html").read_text()
+        self.assertIn("Collections in the latest attempt", page)
+        self.assertIn("Targeted only · riscv:b · Complete", page)
+        self.assertIn("do not establish full-suite improvement", page)
+        self.assertNotIn("percentage points", page)
+        chart = (self.site / "trend.svg").read_text()
+        for rid in ("B01", "B02"):
+            self.assertIn(f"{rid} · fixture-1 · Targeted · Complete · 1/1", chart)
+        first = (self.site / f"case-{report.key('mm:a/alpha')}.html").read_text()
+        latest = first.split('<section class="latest">', 1)[1].split("</section>", 1)[0]
+        self.assertIn('href="run-B01.html"', latest)
+        self.assertIn('href="evidence/B01/lines/1.html#L4"', latest)
+        self.assertNotIn('href="evidence/B02/', latest)
+        collection = (self.site / f"collection-{report.key('mm')}.html").read_text()
+        self.assertIn("B02 (latest attempt) · Targeted only · riscv:b · Complete", collection)
+        self.assertIn("OUT_OF_SCOPE", collection)
+        self.assertIn(f'href="case-{report.key("riscv:b")}.html"', (self.site / "tests.html").read_text())
+        self.assertEqual((self.site / "evidence/B02/serial.txt").read_text(),
+                         "1..1\nok 1 selftests: riscv: b\n# KSELFTEST-DONE\n")
+        summary, entries = self.export()
+        self.assertEqual(summary.count("| fixture-1 | Targeted | Complete | 1 | 1 | 3 | 0 | 100.00% |"), 2)
+        self.assertIn("| `riscv` | 1 | 0 | 0 | 0 | 0 |", summary)
+        self.assertIn("| `riscv:b` | PASS |", entries)
+        for name in ("mm:a", "unused:c"):
+            self.assertNotIn(f"`{name}`", entries)
+        self.assertNotIn("PASS change:", summary)
+        self.assertNotIn("Fixed-baseline entry pairs", entries)
+
+    def test_incomplete_full_attempt_still_renders_named_outcomes_and_missing_coverage(self):
+        from ksledger import report
+
+        self.capture("I01", "full", "1..3\n# selftests: mm: a\n# 1..1\n# not ok 1 alpha\n"
+                     "not ok 1 selftests: mm: a # TIMEOUT 5s\n")
+        data = report.build(self.root, self.site)
+        o = store.read(self.site / "overview.json")
+        self.assertIsNone(o["fixed_baseline"])
+        self.assertIsNone(o["latest_complete_full"])
+        self.assertEqual((o["collection_run"], data["current"]), ("I01", "I01"))
+        self.assertEqual(o["runs"]["I01"]["counts"], {"TIMEOUT": 1, "UNOBSERVED": 2})
+        self.assertEqual((o["runs"]["I01"]["denominator"], o["runs"]["I01"]["pass_rate"]), (3, 0.0))
+        self.assertEqual(o["collections"]["mm"]["counts"], {"TIMEOUT": 1})
+        self.assertEqual(o["collections"]["riscv"]["counts"], {"UNOBSERVED": 1})
+        page = (self.site / "index.html").read_text()
+        self.assertIn("Collections in the latest attempt", page)
+        self.assertIn("Full · Incomplete", page)
+        self.assertNotIn("latest complete full run", page)
+        self.assertIn("I01 · fixture-1 · Full · Incomplete · 0/3", (self.site / "trend.svg").read_text())
+        self.assertIn("Incomplete evidence", (self.site / "run-I01.html").read_text())
+        child = (self.site / f"case-{report.key('mm:a/alpha')}.html").read_text()
+        self.assertIn('<td>Case verdict</td><td><i class="PASS">0</i></td><td><i class="FAIL">1</i>', child)
+        self.assertIn('href="evidence/I01/lines/1.html#L4"', child)
+        summary, entries = self.export()
+        self.assertIn("| fixture-1 | Full | Incomplete | 0 | 3 | 3 | 2 | 0.00% |", summary)
+        self.assertIn("| `mm` | 0 | 0 | 0 | 1 | 0 | 0 |", summary)
+        self.assertIn("| `riscv:b` | UNOBSERVED |", entries)
+        self.assertIn("| `mm:a` | TIMEOUT |", entries)
+        self.assertNotIn("latest complete full run", summary)
+        self.assertNotIn("PASS change:", summary)
+        self.assertNotIn("Fixed-baseline entry pairs", entries)
+
+    def test_first_eligible_full_run_is_selected_after_targeted_and_incomplete_attempts(self):
+        from ksledger import campaign, report
+
+        full = ("1..3\nok 1 selftests: mm: a\nnot ok 2 selftests: riscv: b # exit 1\n"
+                "ok 3 selftests: unused: c # SKIP unsupported\n# KSELFTEST-DONE\n")
+        self.capture("B01", "mm:a", "1..1\nok 1 selftests: mm: a\n# KSELFTEST-DONE\n")
+        self.capture("I02", "full", "1..3\nok 1 selftests: mm: a\n")
+        self.capture("ambiguous", "full", full.replace("1..3\n", "1..3\nok 1 selftests: mm: a\n"))
+        self.capture("F03", "full", full)
+        self.capture("F04", "full", full.replace("not ok", "ok").replace(" # exit 1", ""), base="F03")
+        self.capture("B05", "mm:a", "1..1\nok 1 selftests: mm: a # SKIP unavailable\n# KSELFTEST-DONE\n", base="F04")
+        report.build(self.root, self.site)
+        o = store.read(self.site / "overview.json")
+        self.assertEqual((o["latest_attempt"], o["latest_complete_full"], o["collection_run"]), ("B05", "F04", "F04"))
+        audit = o["fixed_baseline"]
+        self.assertEqual((audit["baseline"], audit["latest_comparable"], audit["trend"]), ("F03", "F04", ["F03", "F04"]))
+        self.assertEqual(audit["delta_pp"], 33.33)
+        self.assertEqual(o["runs"]["ambiguous"]["counts"], {"AMBIGUOUS": 1, "FAIL": 1, "SKIP": 1})
+        self.assertIn("before_baseline", audit["runs"]["I02"]["excluded"])
+        self.assertEqual(o["collections"]["mm"]["counts"], {"PASS": 1})
+        for baseline in ("missing", "B01", "I02", "ambiguous"):
+            with self.subTest(baseline=baseline), self.assertRaisesRegex(ValueError, "baseline"):
+                campaign.build(self.root, self.root / "invalid", baseline=baseline)
+        self.assertFalse((self.root / "invalid").exists())
+        override = self.root / "override"
+        data = campaign.build(self.root, override, baseline="F04")
+        audit = store.read(override / "overview.json")["fixed_baseline"]
+        self.assertEqual((audit["baseline"], audit["trend"], audit["delta_pp"]), ("F04", ["F04"], 0.0))
+        self.assertEqual((data["current"], data["baseline"]), ("F04", "F04"))
+
+    def test_latest_incomplete_targeted_case_never_reuses_an_earlier_pass(self):
+        from ksledger import report
+
+        self.capture("B01", "mm:a", "1..1\n# selftests: mm: a\n# 1..1\n# ok 1 alpha\n"
+                     "ok 1 selftests: mm: a\n# KSELFTEST-DONE\n")
+        self.capture("B02", "mm:a", "1..1\n# selftests: mm: a\n# 1..1\n# not ok 1 alpha\n", base="B01")
+        report.build(self.root, self.site)
+        o = store.read(self.site / "overview.json")
+        self.assertIsNone(o["fixed_baseline"])
+        self.assertEqual(o["collections"], {
+            "mm": {"run_id": "B02", "ids": ["mm:a"], "counts": {"UNOBSERVED": 1}},
+        })
+        self.assertIsNone(o["runs"]["B02"]["pass_rate"])
+        self.assertIn("Targeted only · mm:a · Incomplete", (self.site / "index.html").read_text())
+        for cid, expected in (("mm:a", "No usable verdict for this case"), ("mm:a/alpha", '<i class="FAIL">1</i>')):
+            page = (self.site / f"case-{report.key(cid)}.html").read_text()
+            latest = page.split('<section class="latest">', 1)[1].split("</section>", 1)[0]
+            self.assertIn('href="run-B02.html"', latest)
+            self.assertIn("Incomplete evidence", latest)
+            self.assertIn(expected, latest)
+            self.assertIn('href="evidence/B02/', latest)
+            self.assertNotIn('href="evidence/B01/', latest)
+
+    def test_latest_full_inventory_snapshot_is_separate_from_fixed_baseline(self):
+        from ksledger import report
+
+        full = ("1..3\nok 1 selftests: mm: a\nnot ok 2 selftests: riscv: b # exit 1\n"
+                "ok 3 selftests: unused: c # SKIP unsupported\n# KSELFTEST-DONE\n")
+        self.capture("F01", "full", full)
+        (self.root / "inventory").write_text("mm:a\nriscv:b\nunused:c\nextra:d\n")
+        expanded = (full.replace("1..3", "1..4").replace("not ok", "ok").replace(" # exit 1", "")
+                    .replace("# KSELFTEST-DONE", "not ok 4 selftests: extra: d # TIMEOUT 5s\n# KSELFTEST-DONE"))
+        self.capture("F02", "full", expanded, base="F01")
+        data = report.build(self.root, self.site)
+        o = store.read(self.site / "overview.json")
+        self.assertEqual((o["latest_complete_full"], o["collection_run"], data["current"]), ("F02", "F02", "F02"))
+        self.assertEqual((o["runs"]["F01"]["denominator"], o["runs"]["F02"]["denominator"]), (3, 4))
+        self.assertEqual(o["runs"]["F02"]["pass_rate"], 50.0)
+        self.assertEqual(o["collections"]["extra"], {"run_id": "F02", "ids": ["extra:d"], "counts": {"TIMEOUT": 1}})
+        self.assertEqual(o["collections"]["riscv"]["counts"], {"PASS": 1})
+        audit = o["fixed_baseline"]
+        self.assertEqual((audit["baseline"], audit["latest_comparable"], audit["denominator"]), ("F01", "F01", 3))
+        self.assertEqual(audit["runs"]["F02"]["excluded"], ["inventory_changed"])
+        self.assertEqual(audit["delta_pp"], 0.0)
+        collection = (self.site / f"collection-{report.key('extra')}.html").read_text()
+        self.assertIn("F02 (latest complete full run) · Full · Complete", collection)
+        self.assertIn('<i class="TIMEOUT">TIMEOUT</i>', collection)
+        summary, entries = self.export()
+        self.assertIn("| fixture-1 | Full | Complete | 2 | 4 | 4 | 0 | 50.00% |", summary)
+        self.assertIn("| `extra` | 0 | 0 | 0 | 1 | 0 |", summary)
+        snapshot, separator, fixed = entries.partition("## Fixed-baseline entry pairs")
+        self.assertTrue(separator)
+        self.assertIn("| `extra:d` | TIMEOUT |", snapshot)
+        self.assertNotIn("`extra:d`", fixed)
+        self.assertIn("| `riscv:b` | FAIL |", fixed)

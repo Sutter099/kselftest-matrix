@@ -4,7 +4,6 @@ import csv
 import gzip
 import hashlib
 import html
-import json
 import os
 import re
 import shutil
@@ -15,7 +14,6 @@ from pathlib import Path
 from . import store
 from .compare import MISSING, audit, collection_history, compare, counts
 
-TEMPLATE = Path(__file__).with_name("dashboard.html")
 LABEL = {
     "one_side": "One-sided observation",
     "missing": "Missing verdict",
@@ -520,9 +518,9 @@ def markdown(site, data):
         write(site / f"run-{rid}.md", header)
         if r is focus:
             note = (
-                "Latest complete full run on the default profile"
-                if data["current"]
-                else "No eligible full run; showing the latest archived attempt instead"
+                "Latest complete full run"
+                if data["latest_complete_full"]
+                else "No eligible full run; showing the latest archived attempt only, not a full-suite result"
             )
             write(
                 site / "README.md",
@@ -582,11 +580,12 @@ def export(site, runs):
                         )
 
 
-def build(root, site):
-    data = store.load(root)
-    store.check(data["runs"], "no runs")
+def build(root, site, *, baseline=None):
+    from . import campaign
+
+    data = campaign.build(root, site, baseline=baseline)
     data["processor"] = {
-        name: store.digest(TEMPLATE.with_name(name))
+        name: store.digest(Path(__file__).with_name(name))
         for name in (
             "serial.py",
             "_serial_compat.py",
@@ -596,36 +595,22 @@ def build(root, site):
             "compare.py",
             "report.py",
             "__main__.py",
-            "dashboard.html",
+            "campaign.py",
+            "views.py",
+            "history.css",
         )
     }
-    for r in data["runs"]:
-        evidence(root / "runs" / r["id"], site / "evidence" / r["id"], r)
     data["runs"] = [display_metadata(run) for run in data["runs"]]
-    data["attempts"] = attempts(data["runs"])
     data["tracks"] = collection_pages(site, data["runs"])
     markdown(site, data)
     export(site, data["runs"])
     store.save(site / "ledger.json", data)
-    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace(
-        "<", r"\u003c"
-    )
-    page = TEMPLATE.read_text().replace("__LEDGER_JSON__", payload)
-    (site / "index.html").write_text(page, encoding="utf8")
     return data
-
-
-def snapshot(root, dest, baseline):
-    if baseline is None:
-        return build(root, dest)
-    from . import campaign
-
-    return campaign.build(root, dest, baseline=baseline)
 
 
 def publish(root, *, baseline=None):
     with store.lock(root):
-        name = "history" if baseline is not None else "site"
+        name = "site"
         latest = root / name
         store.check(
             not latest.exists() or latest.is_symlink(),
@@ -636,7 +621,7 @@ def publish(root, *, baseline=None):
         with tempfile.TemporaryDirectory(dir=versions) as tmp:
             stage = Path(tmp) / "site"
             stage.mkdir()
-            snapshot(root, stage, baseline)
+            build(root, stage, baseline=baseline)
             dest = versions / (name + "-snapshot-" + Path(tmp).name)
             stage.rename(dest)
             tmp_link = Path(tmp) / "next"
@@ -650,14 +635,23 @@ def publish(root, *, baseline=None):
                 and old.is_dir()
             ):
                 shutil.rmtree(old)
+            # Retire only history snapshots created by the former publisher.
+            # Never remove an unrelated directory or arbitrary symlink target.
+            history = root / "history"
+            if history.is_symlink():
+                old_history = history.resolve()
+                if old_history.parent == versions.resolve() and old_history.name.startswith("history-snapshot-"):
+                    history.unlink()
+                    if old_history.is_dir():
+                        shutil.rmtree(old_history)
     return latest
 
 
 def verify(root, target=None, *, baseline=None):
     with store.lock(root, exclusive=False), tempfile.TemporaryDirectory() as tmp:
         expected = Path(tmp)
-        data = snapshot(root, expected, baseline)
-        site = target or root / ("history" if baseline is not None else "site")
+        data = build(root, expected, baseline=baseline)
+        site = target or root / "site"
 
         def files(directory):
             return {p.relative_to(directory) for p in directory.rglob("*") if p.is_file()}

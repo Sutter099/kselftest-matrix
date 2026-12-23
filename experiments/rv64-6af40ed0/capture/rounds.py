@@ -1,7 +1,7 @@
 import sys, json, subprocess as sp, os, collections
 from pathlib import Path
 from prepare import prepare,sha
-root=Path('ledger');site=root/'history';cli=[sys.executable,'-B','-m','ksledger','--root','ledger']
+root=Path('ledger');site=root/'site';cli=[sys.executable,'-B','-m','ksledger','--root','ledger']
 def read(p):return json.loads(Path(p).read_bytes())
 def stats():
     o=read(site/'overview.json')['fixed_baseline']; last=0;trials=[];best=o['runs']['A03']['counts']['PASS'];seen=set()
