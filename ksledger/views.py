@@ -4,6 +4,7 @@ import shutil
 from collections import Counter, defaultdict
 from html import escape
 from pathlib import Path
+from urllib.parse import unquote
 
 from . import store
 from .campaign import MISSING, identity, lookup
@@ -44,8 +45,13 @@ def run_link(rid):
     return link(f"run-{rid}.html", rid) if rid else "—"
 
 
+def case_label(cid):
+    collection, _, path = cid.partition(":")
+    return collection + ":" + " / ".join(unquote(part) for part in path.split("/"))
+
+
 def case_link(cid):
-    return link(f"case-{key(cid)}.html", cid)
+    return link(f"case-{key(cid)}.html", case_label(cid))
 
 
 def collection(name):
@@ -464,7 +470,7 @@ def render(site, runs, outputs, catalog, pairs):
                 ]
             )
         body += table(["Attempt", "Change", "Status and reason", "Registered comparison", "Change records"], rows)
-        page(site, f"case-{key(cid)}.html", cid, body)
+        page(site, f"case-{key(cid)}.html", case_label(cid), body)
     index = []
     for name, ids in groups.items():
         rows = []

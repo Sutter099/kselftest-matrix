@@ -9,6 +9,23 @@ from ksledger import store
 
 
 class CaseIdentityTest(unittest.TestCase):
+    def test_case_labels_decode_components_once_without_changing_links(self):
+        from html import escape
+
+        from ksledger.campaign import identity
+        from ksledger.report import key
+        from ksledger.views import case_label, case_link
+
+        for path in (["PMLEN=13 validity"], ["literal%3D / <tag>&", "child"]):
+            with self.subTest(path=path):
+                cid = identity("riscv:pointer_masking", path)
+                label = "riscv:pointer_masking / " + " / ".join(path)
+                self.assertEqual(case_label(cid), label)
+                self.assertEqual(
+                    case_link(cid),
+                    f'<a href="case-{key(cid)}.html">{escape(label)}</a>',
+                )
+
     def test_pointer_masking_skip_payload_pairs_by_name_not_ordinal(self):
         from ksledger import campaign, serial
 
