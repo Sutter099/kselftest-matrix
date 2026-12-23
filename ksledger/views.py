@@ -184,7 +184,6 @@ def overview(site, o, runs):
     body = f'<p>Latest attempt: {run_link(o["latest_attempt"])}</p><section><div class="plot">{svg}</div>'
     body += '<p class="muted">Every archived attempt appears in archive order. The rate is observed PASS divided by the attempt’s planned entry total (all installed entries for a full run, only the selected entries for a targeted run). Missing verdicts stay in the denominator. N/A means no usable entry verdicts. Child verdicts are not added.</p>'
     body += '<p class="muted">Circles: full runs. Diamonds: targeted runs. Open markers: incomplete evidence. Targeted rates are not full-suite results. Rates are descriptive, not like-for-like comparisons across different setups or inventories.</p></section>'
-    body += table(headers, [row(k) for k in o["trend"]])
     latest = o["latest_complete_full"]
     if runs[latest].get("notice"):
         body += '<p class="muted">' + escape(runs[latest]["notice"]) + "</p>"

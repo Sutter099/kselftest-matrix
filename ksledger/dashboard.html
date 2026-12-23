@@ -74,8 +74,6 @@ select,.btn{cursor:pointer;max-width:min(100%,340px)}
 .matrix .open{display:inline-block;padding-block:4px}
 .matrix .open:after{content:' →'}
 .matrix .number b{font-size:16px;font-weight:650}
-.attempts-table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}
-.attempts-table th,.attempts-table td{padding:8px 12px;border-top:1px solid var(--edge)}
 .table-scroll{overflow:auto}
 @media(max-width:800px){
  .matrix th,.matrix td{padding:12px 8px}.matrix thead th:first-child{width:10%}.matrix thead th:nth-child(2){width:24%}
@@ -123,7 +121,6 @@ const tabs={home:'Overview',list:'Test entries',history:'Attempts',diff:'Compare
 const states='PASS FAIL SKIP TIMEOUT XFAIL XPASS ERROR NO_RESULT NOT_STARTED CONFIG_UNMET'.split(' ');
 const groups=['PASS','FAIL','SKIP','other'], labels=['PASS','FAIL','SKIP','Other'];
 const collection=id=>id.split(':',1)[0],scope=r=>r.scope==='full'?'Full':'Targeted only';
-const inputChanges={platform:'Platform changed',profile:'Profile changed',inventory_changed:'Inventory changed',test_definition:'Test package changed'};
 const get=(obj,k)=>Object.hasOwn(obj,k)?obj[k]:undefined;
 let r,v,p;
 function el(type,cls,...parts){
@@ -215,17 +212,6 @@ function passRate(t){
  const a=attempts[t.id];
  return a.pass_rate==null?'N/A':`${a.pass_rate.toFixed(2)}%`;
 }
-function attemptOverview(){
- const headers=['Attempt','Version','Scope','Platform / Profile','Evidence','PASS','Planned','Installed','Missing','Pass rate','Input changes from prior attempt'];
- const rows=runs.map(t=>{
-  const a=attempts[t.id];
-  const evidence=a.complete&&!a.missing?'Complete':a.observed?'Incomplete':'Incomplete · No entry verdicts';
-  const cells=[link(t.id,route('home',{},t),'mono'),t.version,scope(t),`${t.platform} · ${t.profile}`,evidence,a.counts.PASS||0,a.denominator,a.installed,a.missing,passRate(t),a.changes_since_previous.map(k=>inputChanges[k]).join(' · ')||'—'];
-  return el('tr','',cells.map(x=>el('td','',x)));
- });
- return div('box',div('pad',title('Pass rate by attempt'),div('muted','Archive order. Each rate uses that attempt’s planned entries, including missing verdicts. N/A means no usable entry verdicts. Targeted rates are not full-suite results. Rates from different setups or inventories are not directly comparable.')),
- div('table-scroll',el('table','attempts-table',el('thead','',el('tr','',headers.map(h=>el('th','',h)))),el('tbody','',rows))));
-}
 function home(){
  const names=new Set([...r.collections,...r.installed.map(collection),...Object.keys(r.entries).map(collection)]);
  const map=new Map(Array.from(names,c=>[c,{c,items:[],installed:0}]));
@@ -235,7 +221,7 @@ function home(){
  const all=Object.values(r.entries),leaves=all.flatMap(e=>e.subs);
  const absent=Object.keys(tracks).filter(c=>!map.has(c));
  const initial=runs.find(t=>t.profile===r.profile&&t.platform===r.platform&&t.scope===r.scope&&t.complete);
- main.append(attemptOverview(),overview(rows,stats(all),stats(leaves)),box(el('details','stack',
+ main.append(overview(rows,stats(all),stats(leaves)),box(el('details','stack',
  el('summary','','Attempt notes and exports · Observed children: ',distribution(leaves)),
  div('muted',`Installed: ${r.installed.length} · Planned: ${all.length} · Entries without child verdicts: ${all.filter(e=>!e.subs.length).length} · Do not add child counts to entry counts.`),
  initial&&initial!==r&&r.complete&&initial.planned.length===r.planned.length&&initial.planned.every(k=>get(r.entries,k))&&div('muted',`Entries with the same selection · ${initial.id} → ${r.id} · `+['PASS','FAIL','SKIP'].map(k=>`${k} ${stats(Object.values(initial.entries))[k]} → ${stats(all)[k]}`).join(' · ')),
