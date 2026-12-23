@@ -1,9 +1,10 @@
 {
-  "schema": "ksledger.overview/2",
+  "schema": "ksledger.overview/3",
   "parser": "serial.detail/7",
   "archive_head": "b3a98c03aa956f7669d7de16a3b0efeb13a54bf488eaf1934f1c11d1931770f8",
   "latest_attempt": "A14",
   "latest_complete_full": "A10",
+  "collection_run": "A10",
   "unit": "planned_entry",
   "runs": {
     "A01": {
