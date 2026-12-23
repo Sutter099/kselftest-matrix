@@ -2,12 +2,13 @@
 
 `python3 -m ksledger --root ledger recipe trial/B.json --timeout 3600 -- ./my-guest-adapter`
 
-The adapter is an existing, trusted foreground build/boot/collection command or a
-small bridge to one. No shell, build logic, VM or board policy in ksledger. The
-repository has no standalone kernel-agent executable or native recipe schema.
-Use the original `capture` / `ingest` contract for already prepared runs. Do not
-run the guest suite directly on your host. The following paths are examples,
-not shipped binaries.
+The recipe interface accepts a trusted foreground build/boot/collection command
+or a small bridge to one. The optional built-in RV64 workflow is
+`python3 -m ksledger --root ledger qemu --kernel SOURCE --busybox SOURCE --qemu PATH`;
+see [source-built experiments](../README.md#build-and-run-from-local-sources).
+Use `capture` / `ingest` for already prepared runs. Never run the guest suite
+directly on your host. The adapter paths in the following generic example are
+illustrative, not shipped binaries.
 
 ```json
 {
@@ -75,6 +76,42 @@ not shipped binaries.
   sealed but incomplete, 1 means an error. Invalid inputs and duplicate IDs fail
   before launch. Host loss, process termination or storage failure during capture
   can prevent sealing. Keep runner-side backups; never retry under an existing ID.
+
+## Common RV64 adapter
+
+`ksledger.qemu_build` prepares the kernel, test installation and ramdisk from local
+sources. `ksledger.qemu_adapter` boots those prepared inputs; it does not invoke
+the old external shell scripts. `ksledger.qemu_binding` provides shared CPIO,
+digest and embedded-kernel-config checks, also used by the historical RV64 runner.
+
+To inspect inputs before booting, add `--prepare-only` to `ksledger qemu`. Then
+record the prepared recipe from the checkout (or with the package on PYTHONPATH):
+
+```sh
+python3 -B -m ksledger --root ledger/rv64 recipe ledger/rv64/inputs/R01/recipe.json \
+  --timeout 3610 -- python3 -B -m ksledger.qemu_adapter
+```
+
+The outer collector timeout should exceed the recipe's guest timeout; the
+`qemu` command adds ten seconds automatically. QEMU remains in the collector's
+process group, so an outer timeout also terminates it. The adapter's own timeout
+kills and reaps QEMU and returns 124. A missing/invalid guest completion marker
+is a boot failure, never a successful test capture.
+
+Prepared recipes use `paths.tests` for the full `tests.cpio`, not merely a list
+of registered names. The ramdisk must end in that exact archive, with no earlier
+layer writing `/ksft`. The guest checks the pinned full-file checksum manifest,
+running IKCONFIG and registered inventory before executing tests. Standard runner
+arguments are quoted for POSIX sh; arbitrary guest shell commands are not accepted.
+Test failures remain TAP verdicts: successful transport returns zero even when a
+test fails. `# KSELFTEST-DONE` is emitted only after the official runner finishes.
+
+`env.qemu` and `env.firmware` hold paths, with `qemu_sha256` and `firmware_sha256`
+pinning their bytes. Other prepared fields include `config_sha256`,
+`tests_manifest_sha256`, CPU/memory/SMP settings, both timeouts and an authenticated
+completion token. The adapter resolves paths relative to `KSLEDGER_RECIPE`, not
+the caller's working directory. Changing a prepared asset requires preparing a
+new experiment; old sealed records are never rewritten.
 
 ## Reporting and publication
 

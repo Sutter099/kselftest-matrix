@@ -201,6 +201,67 @@ not all upstream tests. Keep the original inventory even for targeted runs. Do
 not silently shrink an inventory to clear failures. Completion is separate from
 success.
 
+## Build and run from local sources
+
+The common `qemu` workflow builds Linux and its kselftests, prepares a guest,
+records a run, and publishes `site/`. It supports **RV64 QEMU virt**; it does not
+depend on the archived KernelCI package or an experiment-specific adapter.
+Provide a Linux source tree, a BusyBox source tree **or** a ramdisk, and a QEMU
+source tree **or** `qemu-system-riscv64` executable:
+
+```sh
+python3 -B -m ksledger --root ledger/rv64 qemu \
+  --kernel /path/to/linux --busybox /path/to/busybox --qemu /path/to/qemu \
+  --id R01
+```
+
+To reuse a root filesystem and build only selected collections for a short run:
+
+```sh
+python3 -B -m ksledger --root ledger/rv64 qemu \
+  --kernel /path/to/linux --ramdisk /path/to/initramfs.cpio.gz \
+  --qemu /path/to/qemu-system-riscv64 --id R02 \
+  --targets riscv timers --scope riscv:v_initval --timeout 120
+python3 -B -m ksledger --root ledger/rv64 verify
+```
+
+Without `--targets`, all upstream selftest targets are requested; a build failure
+does not silently shrink the suite. `--targets` chooses what to build, while
+`--scope` chooses what to run from the installed inventory. `full` means all
+entries in that installation, not every possible upstream test. Guest kernel
+features and optional utilities can still cause legitimate SKIP results.
+
+- Host requirements: Python 3.12+, GNU make, a RISC-V Linux cross toolchain
+  (default `riscv64-linux-gnu-`), and the build dependencies of the selected
+  Linux/BusyBox/selftest targets. Building QEMU also requires its configure/Ninja
+  dependencies. These host dependencies are not installed automatically.
+- Existing configured source trees are built incrementally in place by default.
+  Existing configuration is preserved except required guest boot/binding options;
+  a fresh tree starts from defconfig. No automatic `mrproper` or source reset.
+  Use `--kernel-build`, `--busybox-build`, and `--qemu-build` for explicit output
+  directories; Linux and BusyBox require a clean source tree for separate output.
+  `--config` and repeatable `--fragment` select kernel configuration inputs.
+- Inputs and `build.log` live under `ROOT/inputs/ID` by default (`--workdir`
+  overrides the inputs root). Use a fresh ID for every preparation/attempt.
+  `--prepare-only` builds the inputs and recipe without launching QEMU. Build
+  failures retain their log; no guest results or installed counts are invented.
+- Ramdisks must be newc CPIO, optionally gzip-compressed, with a usable `/bin/sh`
+  and the basic mount, checksum, gzip and poweroff utilities. The common guest
+  init replaces the supplied init. Installed test files are appended as a pinned
+  `/ksft` archive; no writable host directory is shared with the guest.
+- QEMU and firmware paths are resolved from the supplied installation/source
+  tree and recorded with hashes. `--firmware` overrides OpenSBI discovery.
+  `--cpu`, `--smp`, `--memory`, `--jobs`, `--cross-compile`, `--test-timeout` and
+  `--timeout` control the execution/build environment. The two timeouts bound
+  each test entry and the whole guest respectively, not the source build.
+- Use `--compare-to R01` and optionally `--parent-run-id R01` for subsequent
+  experiments. The recorder seals the same recipe/serial/config evidence as
+  externally supplied adapters, then generates the same report.
+
+The source-build implementation replaces the machine-specific
+`rv64-v7.4-rc1/capture/adapter.sh`. Historical sealed manifests retain their
+original provenance and can still be replayed without any build tools or VM.
+
 ## Record a run
 
 Use a disposable guest. `capture` runs the explicit argv after `--` without a
