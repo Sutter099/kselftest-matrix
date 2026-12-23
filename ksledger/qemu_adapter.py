@@ -6,6 +6,7 @@ import os
 import re
 import selectors
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,14 +27,6 @@ from ksledger.qemu_binding import (
 )
 
 
-_TIMEOUT = """#!/bin/sh
-# Installed only for BusyBox: GNU timeout is left untouched.
-if [ "${1-}" = --foreground ]; then shift; fi
-case "${1-}" in
-    0|0s|0m|0h|0d) shift; exec "$@" ;;
-esac
-exec "$KSLEDGER_BUSYBOX" timeout "$@"
-"""
 
 _INIT = """#!/bin/sh
 set -eu
@@ -83,8 +76,6 @@ sha256sum -c /ksft.sha256
 timeout_command=$(command -v timeout)
 case "$("$timeout_command" --help 2>&1)" in
     *BusyBox*)
-        KSLEDGER_BUSYBOX=$(command -v busybox)
-        export KSLEDGER_BUSYBOX
         rm -f /usr/bin/timeout
         cp /ksledger/timeout /usr/bin/timeout
         ;;
@@ -138,7 +129,7 @@ def _token(env):
     return token
 
 
-def write_control(root: Path, spec: dict, hashes: dict) -> None:
+def write_control(root: Path, spec: dict, hashes: dict, *, timeout_binary: Path) -> None:
     """Write the guest control overlay; preserve the builder's full manifest.
 
     The builder supplies /ksft.sha256 and env.tests_manifest_sha256 together.
@@ -160,7 +151,7 @@ def write_control(root: Path, spec: dict, hashes: dict) -> None:
         encoding="ascii",
     )
     (control / "manifest.sha256").write_text(f"{manifest_digest}  /ksft.sha256\n", encoding="ascii")
-    (control / "timeout").write_text(_TIMEOUT, encoding="ascii")
+    shutil.copyfile(timeout_binary, control / "timeout")
     (control / "timeout").chmod(0o755)
     (root / "init").write_text(_INIT.replace("TOKEN", token), encoding="ascii")
     (root / "init").chmod(0o755)

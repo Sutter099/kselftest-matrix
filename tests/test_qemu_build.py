@@ -340,11 +340,15 @@ class QemuBuildTest(unittest.TestCase):
             import shutil
             shutil.copytree(installed, destination, dirs_exist_ok=True)
             return b"mm:test\n"
+        def timeout_helper(compiler, destination, log):
+            return self.elf(destination, kind=2)
+
 
         with patch.object(build, "_tool", return_value="gcc"), patch.object(build._Log, "run", return_value="test compiler\n"), \
              patch.object(build, "_qemu", return_value=(executable, None, None, "test QEMU")), \
              patch.object(build, "_kernel", side_effect=kernel), patch.object(build, "_selftests", side_effect=selftests), \
-             patch.object(build, "_provenance", side_effect=lambda path, log, output=None: {"path": str(path)}):
+             patch.object(build, "_provenance", side_effect=lambda path, log, output=None: {"path": str(path)}), \
+             patch.object(build, "_timeout", side_effect=timeout_helper):
             recipe = build.prepare(self.root, self.args())
         # Restore write permission for tempfile cleanup, not for the preparation API.
         self.addCleanup(recipe.parent.chmod, 0o755)

@@ -98,6 +98,13 @@ process group, so an outer timeout also terminates it. The adapter's own timeout
 kills and reaps QEMU and returns 124. A missing/invalid guest completion marker
 is a boot failure, never a successful test capture.
 
+For a BusyBox guest, preparation cross-compiles the small native
+`guest_timeout.c` supervisor using the configured cross compiler and static C
+runtime. It replaces only BusyBox timeout, not an existing GNU timeout. Normal
+deadline expiry returns 124; application exit codes and signal deaths before
+the deadline are preserved. Forced SIGKILL retains status 137. No 143-to-124
+guessing is applied. The helper is included in the hashed ramdisk.
+
 Prepared recipes use `paths.tests` for the full `tests.cpio`, not merely a list
 of registered names. The ramdisk must end in that exact archive, with no earlier
 layer writing `/ksft`. The guest checks the pinned full-file checksum manifest,

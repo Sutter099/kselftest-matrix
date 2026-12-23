@@ -228,6 +228,13 @@ def _kernel(source, output, args, destination, log):
     return version
 
 
+def _timeout(compiler, destination, log):
+    log.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-static",
+             Path(__file__).with_name("guest_timeout.c"), "-o", destination])
+    _need(_elf(destination), "guest timeout helper is not an RV64 executable")
+    return destination
+
+
 def _busybox(source, output, args, staging, log):
     command = _make(source, output, args.cross_compile)
     config = output / ".config"
@@ -648,7 +655,8 @@ def prepare(root: Path, args) -> Path:
                               "ramdisk": "initrd.cpio", "inventory": "kselftest-list.txt", "build_log": "build.log"},
                 }
                 from .qemu_adapter import write_control
-                write_control(control, spec, hashes)
+                timeout_binary = _timeout(compiler, temporary / "guest-timeout", log)
+                write_control(control, spec, hashes, timeout_binary=timeout_binary)
                 for overlay, archive in ((control, temporary / "control.cpio"), (libraries, temporary / "libraries.cpio")):
                     _check_overlay(overlay, kinds)
                     _pack_tree(overlay, archive)

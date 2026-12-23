@@ -277,6 +277,18 @@ class CommonQemuTest(unittest.TestCase):
 
 
 class GuestControlTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        compiler = shutil.which("cc")
+        if compiler is None:
+            raise unittest.SkipTest("A native C compiler is needed for guest timeout coverage")
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.timeout_binary = Path(tmp.name) / "timeout"
+        subprocess.run([compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
+                        str(ADAPTER.with_name("guest_timeout.c")), "-o", str(cls.timeout_binary)],
+                       check=True, capture_output=True, timeout=30)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -289,8 +301,8 @@ class GuestControlTest(unittest.TestCase):
         (self.root / "ksft.sha256").write_bytes(MANIFEST)
 
     def test_generated_guest_scripts_are_posix_shell_syntax(self):
-        qemu_adapter.write_control(self.root, self.spec, self.hashes)
-        for path in (self.root / "init", self.root / "ksledger/arguments", self.root / "ksledger/timeout"):
+        qemu_adapter.write_control(self.root, self.spec, self.hashes, timeout_binary=self.timeout_binary)
+        for path in (self.root / "init", self.root / "ksledger/arguments"):
             with self.subTest(script=path.name):
                 result = subprocess.run(["sh", "-n", str(path)], capture_output=True, timeout=3)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -299,7 +311,7 @@ class GuestControlTest(unittest.TestCase):
         injected = self.root / "injected"
         scope = "timers:entry'; touch " + shlex.quote(str(injected)) + "; $(touch injected); #"
         self.spec["scope"] = scope
-        qemu_adapter.write_control(self.root, self.spec, self.hashes)
+        qemu_adapter.write_control(self.root, self.spec, self.hashes, timeout_binary=self.timeout_binary)
         runner = self.root / "record.py"
         runner.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
         script = (". " + shlex.quote(str(self.root / "ksledger/arguments")) + "; "
@@ -313,31 +325,124 @@ class GuestControlTest(unittest.TestCase):
     def test_missing_full_manifest_digest_is_rejected(self):
         del self.spec["env"]["tests_manifest_sha256"]
         with self.assertRaisesRegex(ValueError, "env.tests_manifest_sha256"):
-            qemu_adapter.write_control(self.root, self.spec, self.hashes)
+            qemu_adapter.write_control(self.root, self.spec, self.hashes, timeout_binary=self.timeout_binary)
 
     def test_missing_full_manifest_file_is_rejected(self):
         (self.root / "ksft.sha256").unlink()
         with self.assertRaises(FileNotFoundError):
-            qemu_adapter.write_control(self.root, self.spec, self.hashes)
+            qemu_adapter.write_control(self.root, self.spec, self.hashes, timeout_binary=self.timeout_binary)
 
     def test_changed_full_manifest_is_rejected(self):
         manifest = b"not the pinned manifest\n"
         (self.root / "ksft.sha256").write_bytes(manifest)
         self.spec["env"]["tests_manifest_sha256"] = digest(b"original")
         with self.assertRaisesRegex(ValueError, "tests_manifest_sha256 SHA-256 mismatch"):
-            qemu_adapter.write_control(self.root, self.spec, self.hashes)
+            qemu_adapter.write_control(self.root, self.spec, self.hashes, timeout_binary=self.timeout_binary)
 
-    @unittest.skipUnless(shutil.which("busybox"), "BusyBox is needed for timeout compatibility coverage")
-    def test_busybox_wrapper_supports_foreground_zero_and_preserves_failure(self):
-        qemu_adapter.write_control(self.root, self.spec, self.hashes)
-        env = dict(os.environ, KSLEDGER_BUSYBOX=shutil.which("busybox"))
-        wrapper = self.root / "ksledger/timeout"
-        for duration in ("0", "0s", "2"):
+    def run_timeout(self, *args):
+        return subprocess.run([str(self.timeout_binary), *args],
+                              capture_output=True, timeout=3)
+
+    def test_installed_timeout_is_native_and_expires(self):
+        qemu_adapter.write_control(self.root, self.spec, self.hashes, timeout_binary=self.timeout_binary)
+        result = subprocess.run([str(self.root / "ksledger/timeout"), ".05s", "sleep", "10"],
+                                capture_output=True, timeout=3)
+        self.assertEqual(result.returncode, 124, result.stderr)
+
+    def test_application_exit_status_is_not_mistaken_for_expiry(self):
+        for status in (0, 7, 124, 137, 143):
+            with self.subTest(status=status):
+                result = self.run_timeout("2", "sh", "-c", f"exit {status}")
+                self.assertEqual(result.returncode, status, result.stderr)
+
+    def test_signal_death_before_deadline_is_preserved(self):
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(signal=signum):
+                result = self.run_timeout("2", "sh", "-c", f"kill -{signum.value} $$")
+                self.assertEqual(result.returncode, 128 + signum, result.stderr)
+
+    def test_foreground_zero_and_duration_suffixes(self):
+        for duration in ("0", "0s", "0m", "0h", "0d"):
             with self.subTest(duration=duration):
-                result = subprocess.run([str(wrapper), "--foreground", duration,
-                                         "sh", "-c", "sleep 0.05; exit 7"],
-                                        env=env, capture_output=True, timeout=3)
+                result = self.run_timeout("--foreground", duration, "sh", "-c", "sleep .05; exit 7")
                 self.assertEqual(result.returncode, 7, result.stderr)
+        for duration in (".05s", ".001m", ".00002h", ".000001d"):
+            with self.subTest(duration=duration):
+                result = self.run_timeout("--foreground", duration, "sleep", "10")
+                self.assertEqual(result.returncode, 124, result.stderr)
+
+    def test_foreground_keeps_callers_process_group(self):
+        for options in ((), ("--foreground",)):
+            with self.subTest(options=options):
+                result = self.run_timeout(*options, "0", sys.executable, "-c",
+                                          "import os; print(os.getpgrp())")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if options:
+                    self.assertEqual(int(result.stdout), os.getpgrp())
+                else:
+                    self.assertNotEqual(int(result.stdout), os.getpgrp())
+
+    def test_nested_official_runner_style_timeouts(self):
+        for inner_duration, command, expected in ((".05", "exec sleep 10", 124),
+                                                  ("0", "exit 143", 143),
+                                                  ("0", "exit 7", 7)):
+            with self.subTest(duration=inner_duration, command=command):
+                result = self.run_timeout("--foreground", "2", "sh", "-c",
+                                          '"$1" --foreground "$2" sh -c "$3"',
+                                          "runner", str(self.timeout_binary), inner_duration, command)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_invalid_arguments_and_exec_errors(self):
+        for args in (("-1", "true"), ("nonsense", "true"), ("--unknown", "1", "true"),
+                     ("1",), ("-s", "INVALID", "1", "true")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_timeout(*args).returncode, 125)
+        self.assertEqual(self.run_timeout("1", str(self.root / "absent")).returncode, 127)
+        denied = self.root / "denied"
+        denied.write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.run_timeout("1", str(denied)).returncode, 126)
+
+    def test_signal_option_and_kill_after(self):
+        result = self.run_timeout("-s", "KILL", ".05", "sleep", "10")
+        self.assertEqual(result.returncode, 137, result.stderr)
+        result = self.run_timeout("-k", ".05", ".1", "sh", "-c",
+                                  "trap '' TERM; exec sleep 10")
+        self.assertEqual(result.returncode, 137, result.stderr)
+
+    def test_deadline_reaps_command_and_descendants(self):
+        pids = self.root / "pids"
+        result = self.run_timeout("-k", ".05", ".2", "sh", "-c",
+                                  'sleep 10 & echo "$$ $!" > "$1"; wait', "child", str(pids))
+        self.assertEqual(result.returncode, 124, result.stderr)
+        for pid in map(int, pids.read_text().split()):
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+    def test_nested_process_groups_are_cleaned_up(self):
+        pidfile = self.root / "nested-pid"
+        result = self.run_timeout(".2", str(self.timeout_binary), "0", "sh", "-c",
+                                  'echo $$ > "$1"; exec sleep 10', "child", str(pidfile))
+        self.assertEqual(result.returncode, 124, result.stderr)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pidfile.read_text()), 0)
+
+    def test_cancellation_is_forwarded_and_reaped(self):
+        ready = self.root / "ready"
+        proc = subprocess.Popen([str(self.timeout_binary), "-k", ".05", "0", "sh", "-c",
+                                 'echo $$ > "$1"; exec sleep 10', "child", str(ready)])
+        try:
+            deadline = time.monotonic() + 2
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(.005)
+            self.assertTrue(ready.exists(), "command never started")
+            proc.terminate()
+            self.assertEqual(proc.wait(timeout=3), 143)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(ready.read_text()), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=3)
 
 
 if __name__ == "__main__":
