@@ -4,9 +4,9 @@
 not from the previous dashboard. The [historical matrix](KSELFTEST_DASHBOARD.md)
 remains a separate report; its numbers are not imported as observations.
 
-[RV64 QEMU results by collection](experiments/rv64-6af40ed0/SUMMARY.md) · [Rebuild the real audit](experiments/rv64-6af40ed0/README.md)
+[RV64 QEMU results by collection](experiments/rv64-6af40ed0/SUMMARY.md) · [Replay the RV64 report](experiments/rv64-6af40ed0/README.md)
 
-## Fixed-baseline audit
+## Attempt overview and fixed-baseline audit
 
 Linux, Python 3.11+, standard library. From this checkout, rebuild an existing
 archive **without** running a guest, an agent, or any command in a manifest:
@@ -49,14 +49,26 @@ paths and configs for sensitive data before sharing. No automatic redaction.
 
 ### Audit data contract
 
-- `overview.json` fixes the baseline's **installed registration IDs** as the
-  denominator. A complete full baseline is required. In append order starting
-  there, only complete full attempts matching platform, profile, suite identity
-  and exact inventory enter `trend`. SKIP, TIMEOUT and other observed statuses
-  stay in the denominator. Missing verdicts never shrink it; gaps exclude a
-  whole point. Inner plan warnings are visible but do not replace the official
-  entry verdict. Percentages never mix entries and nested results. `trend.svg`
-  and its clickable inline copy are rendered from the saved overview.
+- `overview.json` (`ksledger.overview/2`) lists **every archived attempt** in
+  `trend`, in archive order, including repeated kernel versions, targeted runs,
+  and failed captures. `runs[ID]` records the kernel version, scope, counts,
+  evidence status, and that attempt's own denominator: all installed entries
+  for a full run or only scheduled entries for a targeted run. The percentage
+  (`pass_rate`) is observed PASS divided by that denominator. SKIP and other
+  statuses stay in the denominator; missing or ambiguous verdicts never shrink
+  it. No usable entry verdicts means `null` (N/A), not a measured 0%. The chart
+  (`trend.svg` and its clickable inline copy) distinguishes full versus targeted
+  and complete versus incomplete evidence. Inventory, platform, profile, and
+  test package changes do not remove an attempt. Lower rates stay visible;
+  rates across different setups are descriptive, not like-for-like gains.
+  The collection count table uses the latest complete full attempt, whether or
+  not it matches the baseline, and puts status names in the column headers.
+- `fixed_baseline` is the secondary audit. `--baseline` must name a complete
+  full run. Only complete full attempts at or after that baseline with matching
+  platform, profile, test package and installed registration IDs enter the audit
+  trend. Its `runs` map retains exclusion reasons and fixed-cohort counts. Neither
+  view adds nested verdicts to entry counts. Inner plan warnings are reported
+  separately and do not replace the official entry verdict.
 - `runs/ID/results.json` is derived in the **site**, never in the archive.
   It records actual observations, fixed entries and 1-based source ranges.
   `OUT_OF_SCOPE` means not selected in a targeted run. `UNOBSERVED` means no
@@ -64,13 +76,18 @@ paths and configs for sensitive data before sharing. No automatic redaction.
   that a binary was absent. `AMBIGUOUS` retains individual observations without
   pairing them. Catalog paths absent in a given run are resolved by the same
   scope rule for both views. Unchanged cases have full history.
+  Case pages start with counts and serial links for the newest attempt that
+  selected the entry. An unrelated later attempt does not replace those results.
+  If the selected attempt has no usable verdict for the case, the page says so
+  instead of substituting older evidence. Entry verdicts and observed leaf
+  verdicts are counted separately; no child is inferred from a parent status.
 - `diffs/BASE/HEAD/diff.json` is the shared index for run and case links. Only
   registered comparisons and the explicit baseline-to-latest summary are built.
   Each row carries both run IDs, both observations, a reference and comparability.
   `config_diff` is null for unavailable evidence. Case IDs use exact collection,
   percent-encoded program and path components. Ordinals are not keys. Changed
   definitions are not evidence of recovery; keep suite identifiers honest.
-- `local_gains` lists comparable targeted transitions to PASS. `pending` means
+- `fixed_baseline.runs[ID].local_gains` lists comparable targeted transitions to PASS. `pending` means
   no matching PASS at the same level in a comparable full **descendant** via
   `parent_run_id`; `confirmed_by` identifies the first such observation, not
   proof of patch causality. No ancestry is inferred for legacy archives.
@@ -113,6 +130,11 @@ python3 -m ksledger env 7.4 --manifest-only
 ```
 
 Open `ledger/site/index.html` locally. Select a collection, entry, then subtest.
+The overview lists every attempt's pass rate and scope above the selected
+attempt’s collection results. Collection count cells are numeric and retain
+status colors. Both sites and their derived exports use English labels; known
+legacy display notes are translated in the report only. Raw evidence and
+verdict diagnostics retain their original text.
 The collection timeline includes only runs that scheduled the collection.
 Expand a change for its intent and matched before/after counts. Select the
 baseline arrow for a collection-only diff, or filter to flips or targeted runs.

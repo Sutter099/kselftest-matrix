@@ -46,10 +46,11 @@ not shipped binaries.
 - Supply `paths.expected_inventory` when building from scratch. If present, this
   independent full list takes precedence for planning. Otherwise `paths.inventory`
   must exist before launch. Both use one `collection:entry` per line. Missing or
-  different installed lists prevent promotion. The manifest's `installed` is the
-  planning list when `inventory_source` is `expected` or `mismatch`, not proof of
-  installation. `actual` records seen starts and verdict identities, not counts
-  or overrides. Verdicts are always reparsed from the raw bytes.
+  different installed lists prevent inclusion in the fixed-baseline audit. The
+  attempt still appears as incomplete in the primary overview. The manifest's
+  `installed` is the planning list when `inventory_source` is `expected` or
+  `mismatch`, not proof of installation. `actual` records seen starts and verdict
+  identities, not counts or overrides. Verdicts are always reparsed from raw bytes.
 - `paths.kernel`, `ramdisk`, `tests`, `config`, `inventory` name files, not
   directories. Use the bundle itself or a checksum file covering the complete
   installed suite, runner and helpers. `env.kernel/ramdisk/tests/toolchain` are

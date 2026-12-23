@@ -12,17 +12,23 @@ python3 -B -S -m ksledger --root "$root" report --baseline A03
 python3 -B -S -m ksledger --root "$root" verify --baseline A03 --head b3a98c03aa956f7669d7de16a3b0efeb13a54bf488eaf1934f1c11d1931770f8
 ```
 
-Open `history/index.html` under this directory. The HTML includes the interactive
-trend, change index, individual case histories and both sides of comparisons.
+Open `history/index.html` under this directory. The overview shows every archived
+attempt in order, including attempts before A03, incomplete captures, and targeted
+runs. Each attempt uses its own planned entry total. Targeted rates are not full
+results, and attempts with no usable entry verdicts are marked N/A. The secondary
+fixed-baseline audit compares only matching complete full runs. Case pages show
+the newest attempt that selected the entry, separate counts for its own verdict
+and any observed children, and links to that attempt's serial evidence. An
+unobserved case is not filled in from an older attempt.
 `python3 -B -S "$root/export.py"` refreshes the GitHub tables and static previews
 from that report. The report does not read the previews or `decisions.json`.
 
 ## Scope
 
 - Stock [KernelCI package](https://files.kernelci.org/kbuild-gcc-14-riscv-6af40ed05b429d354e3537c3/kselftest.tar.xz), not all upstream targets.
-  The [registry](runs/A10/kselftest-list.txt) is the denominator, not a count of
-  executable files or nested assertions. Both full comparisons retain 75 entries
-  with `Warning: file … is missing!` as FAIL.
+  Each full attempt uses its own installed [registry](runs/A10/kselftest-list.txt),
+  not a count of executable files or nested assertions. Both comparable full
+  attempts retain 75 entries with `Warning: file … is missing!` as FAIL.
 - Local Linux 7.4.0-rc7 build #11, identical Image and effective config across
   the comparison. The build's exact source commit is not established. The
   KernelCI identifier refers to the selftest bundle, not the running kernel.
@@ -90,8 +96,9 @@ tools and modules built against the same kernel configuration. See
 
 Use a new archive. Old recipes identify the source tarball; new recipes
 identify the exact `tests.cpio` injected into the ramdisk. These identities
-must not be mixed in one fixed-baseline trend. The historical `rounds.py`
-belongs to the old campaign.
+must not be mixed in the fixed-baseline audit, but they would each appear in the
+attempt overview. The historical `rounds.py` gate uses only the fixed audit for
+full-run comparisons and belongs to the old campaign.
 
 The separate workspace needs `Image`, `config.txt`, `opensbi.bin`, `base.gz`,
 `kselftest.tar.xz` and `debs/coreutils/usr/bin/timeout`. Packaging also requires
