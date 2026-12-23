@@ -249,6 +249,8 @@ features and optional utilities can still cause legitimate SKIP results.
   and the basic mount, checksum, gzip and poweroff utilities. The common guest
   init replaces the supplied init. Installed test files are appended as a pinned
   `/ksft` archive; no writable host directory is shared with the guest.
+  BusyBox ash is not Bash. Bash-dependent tests require a ramdisk containing real
+  Bash; no sh-as-bash substitute is installed, and existing Bash links are preserved.
 - QEMU and firmware paths are resolved from the supplied installation/source
   tree and recorded with hashes. `--firmware` overrides OpenSBI discovery.
   `--cpu`, `--smp`, `--memory`, `--jobs`, `--cross-compile`, `--test-timeout` and
