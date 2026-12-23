@@ -143,16 +143,17 @@ class CampaignTest(unittest.TestCase):
     def test_fixed_baseline(self):
         self.cli()
         o = store.read(self.site / "overview.json")
-        self.assertEqual(o["trend"], ["A", "C"])
-        self.assertEqual((o["latest_attempt"], o["latest_comparable"]), ("D", "C"))
-        self.assertEqual(o["denominator"], 3)
-        self.assertEqual(o["delta_pp"], 33.33)
-        self.assertEqual(o["runs"]["B"]["counts"], {"PASS": 1, "OUT_OF_SCOPE": 2})
+        audit = o["fixed_baseline"]
+        self.assertEqual(audit["trend"], ["A", "C"])
+        self.assertEqual((o["latest_attempt"], audit["latest_comparable"]), ("D", "C"))
+        self.assertEqual(audit["denominator"], 3)
+        self.assertEqual(audit["delta_pp"], 33.33)
+        self.assertEqual(audit["runs"]["B"]["counts"], {"PASS": 1, "OUT_OF_SCOPE": 2})
         self.assertEqual(o["runs"]["D"]["missing"], 1)
         self.assertEqual(o["runs"]["D"]["execution_status"], "build_failed")
-        self.assertEqual(o["summary"]["recovered"], ["riscv:vector"])
+        self.assertEqual(audit["summary"]["recovered"], ["riscv:vector"])
         self.assertEqual(
-            o["runs"]["B"]["local_gains"],
+            audit["runs"]["B"]["local_gains"],
             ["riscv:vector", "riscv:vector/registers/initial"],
         )
         self.assertFalse((self.site / "diffs/C/D/diff.json").exists())
@@ -181,8 +182,10 @@ class CampaignTest(unittest.TestCase):
         self.cli()
         first = hashes(self.site)
         chart = (self.site / "trend.svg").read_text()
-        self.assertIn('href="run-C.html"', chart)
-        self.assertNotIn('href="run-B.html"', chart)
+        for rid in "ABCD":
+            self.assertIn(f'href="run-{rid}.html"', chart)
+        self.assertIn("B · fixture-1 · Targeted · Complete · 1/1", chart)
+        self.assertIn("D · fixture-1 · Targeted · Incomplete · No entry verdicts · N/A", chart)
         self.assertIn(chart, (self.site / "index.html").read_text())
         cid = "riscv:vector/registers/initial"
         case = "case-" + key(cid) + ".html"
@@ -191,6 +194,10 @@ class CampaignTest(unittest.TestCase):
         self.assertIn("evidence/A/lines/1.html#L7", page)
         self.assertIn("evidence/C/lines/1.html#L7", page)
         self.assertIn("UNOBSERVED", page)
+        latest = page.split('<section class="latest">', 1)[1].split("</section>", 1)[0]
+        self.assertIn("No usable verdict for this case", latest)
+        self.assertIn('href="evidence/D/serial.txt"', latest)
+        self.assertNotIn('href="evidence/C/', latest)
         run = (self.site / "run-C.html").read_text()
         self.assertIn(case, run)
         self.assertIn("CONFIG_V: n → y", run)
@@ -205,10 +212,10 @@ class CampaignTest(unittest.TestCase):
         selected = next(row for row in pair["changes"] if row["case_id"] == "riscv:vector")
         outside = next(row for row in pair["changes"] if row["case_id"] == "mm:alloc")
         page = (self.site / "run-B.html").read_text()
-        visible, separator, collapsed = page.partition('<details><summary>范围外的对照项')
+        visible, separator, collapsed = page.partition('<details><summary>Out-of-scope comparisons')
         self.assertTrue(separator)
-        self.assertIn("2 个固定入口不在本轮范围", visible)
-        self.assertIn("不进入全量趋势", visible)
+        self.assertIn("2 fixed-baseline entries out of scope", visible)
+        self.assertIn("Not a full-suite result", visible)
         self.assertIn(f'id="{selected["ref"]}"', visible)
         self.assertIn('href="evidence/A/lines/1.html#L9"', visible)
         self.assertIn('href="evidence/B/lines/1.html#L9"', visible)
@@ -224,6 +231,7 @@ class CampaignTest(unittest.TestCase):
 
     def test_incompatible_and_partial_attempts(self):
         from examples.fixture import FULL
+        from runpy import run_path
         from ksledger import recipe
         from ksledger.report import key
 
@@ -246,31 +254,134 @@ class CampaignTest(unittest.TestCase):
             ("cut", "rv64 · synthetic", FULL.split("ok 2 selftests")[0]),
             ("changed", "rv64 · synthetic", FULL),
             (
+                "expanded",
+                "rv64 · synthetic",
+                "1..4\nok 1 selftests: riscv: vector\nnot ok 2 selftests: mm: alloc # exit 1\n"
+                "ok 3 selftests: mm: map # SKIP unsupported\nnot ok 4 selftests: added: new # TIMEOUT 5s\n# KSELFTEST-DONE\n",
+            ),
+            (
                 "skip",
                 "rv64 · synthetic",
                 "1..3\nok 1 selftests: riscv: vector # SKIP missing\nnot ok 2 selftests: mm: alloc # exit 1\nok 3 selftests: mm: map # SKIP unsupported\n# KSELFTEST-DONE\n",
             ),
         ]:
-            (self.root / "bundle").write_text("different" if k == "changed" else "fixture tests")
-            spec.update(id=k, platform=platform)
+            (self.root / "bundle").write_text("different" if k in {"changed", "expanded"} else "fixture tests")
+            inventory = self.root / "inventory"
+            inventory.write_bytes((source / "kselftest-list.txt").read_bytes() + (b"added:new\n" if k == "expanded" else b""))
+            spec["paths"]["inventory"] = "inventory"
+            spec.update(id=k, platform=platform, profile="alternate" if k == "expanded" else "default",
+                        version="fixture-2" if k in {"expanded", "skip"} else "fixture-1")
             store.save(path, spec)
             recipe.run(self.root, path, [sys.executable, "-c", f"print({tap!r},end='')"], 5)
         self.cli()
         o = store.read(self.site / "overview.json")
-        self.assertEqual(o["trend"], ["A", "C", "skip"])
-        self.assertIn("platform", o["runs"]["other"]["excluded"])
-        self.assertIn("test_definition", o["runs"]["changed"]["excluded"])
-        self.assertEqual(o["runs"]["cut"]["missing"], 2)
-        self.assertEqual(o["summary"]["regression_candidate"], ["mm:alloc"])
-        self.assertEqual(o["summary"]["now_skipped"], ["riscv:vector"])
-        self.assertEqual(o["runs"]["B"]["confirmed_by"]["riscv:vector"], "C")
+        points = o["runs"]
+        audit = o["fixed_baseline"]
+        self.assertEqual(o["trend"], ["A", "B", "C", "D", "other", "cut", "changed", "expanded", "skip"])
+        self.assertEqual(list(points), o["trend"])
+        observed = [(points[k]["version"], points[k]["denominator"], points[k]["pass_rate"])
+                    for k in ("A", "B", "C", "D", "cut", "changed", "expanded", "skip")]
+        self.assertEqual(observed, [
+            ("fixture-1", 3, 33.33), ("fixture-1", 1, 100.0), ("fixture-1", 3, 66.67),
+            ("fixture-1", 1, None), ("fixture-1", 3, 33.33), ("fixture-1", 3, 66.67),
+            ("fixture-2", 4, 25.0), ("fixture-2", 3, 0.0),
+        ])
+        self.assertEqual((points["B"]["scope"], points["B"]["installed"]), ("targeted", 3))
+        self.assertFalse(points["cut"]["complete"])
+        self.assertEqual(points["cut"]["missing"], 2)
+        self.assertIn("inventory_changed", points["expanded"]["changes_since_previous"])
+        self.assertIn("inventory_changed", points["skip"]["changes_since_previous"])
+        self.assertEqual(audit["trend"], ["A", "C", "skip"])
+        self.assertIn("platform", audit["runs"]["other"]["excluded"])
+        self.assertIn("test_definition", audit["runs"]["changed"]["excluded"])
+        self.assertIn("profile", audit["runs"]["expanded"]["excluded"])
+        self.assertEqual(audit["summary"]["regression_candidate"], ["mm:alloc"])
+        self.assertEqual(audit["summary"]["now_skipped"], ["riscv:vector"])
+        self.assertEqual(audit["runs"]["B"]["confirmed_by"]["riscv:vector"], "C")
+        chart = (self.site / "trend.svg").read_text()
+        self.assertIn('href="run-expanded.html"', chart)
+        self.assertIn("expanded · fixture-2 · Full · Complete · 1/4", chart)
+        self.assertIn("skip · fixture-2 · Full · Complete · 0/3", chart)
+        overview = (self.site / "index.html").read_text()
+        self.assertIn("<td>25.00%</td>", overview)
+        self.assertIn("<td>0.00%</td>", overview)
+        self.assertIn("Inventory changed", overview)
+        self.assertIn("Targeted rates are not full-suite results", overview)
+        export = Path(__file__).resolve().parents[1] / "experiments/rv64-6af40ed0/export.py"
+        run_path(str(export))["render"](self.root)
+        summary = (self.root / "SUMMARY.md").read_text()
+        self.assertIn("| `mm` | 0 | 1 | 1 | 0 | 0 |", summary)
+        self.assertIn("| fixture-2 | Full | Complete | 1 | 4 | 4 | 0 | 25.00% |", summary)
+        self.assertNotRegex(summary, r"[\u3400-\u9fff]")
         page = (self.site / ("case-" + key("riscv:vector/registers/initial") + ".html")).read_text()
-        self.assertIn("UNOBSERVED", page.split('href="run-skip.html"')[-1])
+        latest = page.split('<section class="latest">', 1)[1].split("</section>", 1)[0]
+        self.assertIn('href="run-skip.html"', latest)
+        self.assertIn("No usable verdict for this case", latest)
+        self.assertNotIn('href="evidence/C/', latest)
         self.assertNotIn("<tag>", page)
         self.assertIn('href="run-C.html#vs-A"', page)
         self.assertNotIn(
             "possible_rename_unpaired", store.read(self.site / "diffs/A/cut/diff.json")["warnings"]
         )
+
+    def test_latest_selected_case_uses_targeted_observation_and_separate_child_totals(self):
+        from examples.fixture import TRIAL
+        from ksledger import recipe
+        from ksledger.report import key
+
+        spec = store.read(self.root / "runs/A/recipe.json")
+        spec["paths"] = {
+            k: "runs/A/config.txt" for k in ("kernel", "ramdisk", "config", "tests")
+        }
+        spec["paths"]["inventory"] = "runs/A/kselftest-list.txt"
+        spec["change"] = {"kind": "retest", "title": "Targeted replay", "what": "Replay", "why": "Observe verdict"}
+        path = self.root / "recipe.json"
+        for rid, version, scope, tap in (
+            ("E", "fixture-2", "riscv:vector", TRIAL.replace("ok 1 - initial", "not ok 1 - initial")),
+            ("F", "fixture-3", "mm:map", "1..1\nok 1 selftests: mm: map # SKIP unsupported\n# KSELFTEST-DONE\n"),
+        ):
+            spec.update(id=rid, version=version, scope=scope)
+            store.save(path, spec)
+            recipe.run(self.root, path, [sys.executable, "-c", f"print({tap!r}, end='')"], 5)
+        self.cli()
+
+        def latest(cid):
+            page = (self.site / f"case-{key(cid)}.html").read_text()
+            return page.split('<section class="latest">', 1)[1].split("</section>", 1)[0]
+
+        leaf = latest("riscv:vector/registers/initial")
+        self.assertIn('<th>PASS</th><th>FAIL</th><th>SKIP</th>', leaf)
+        self.assertIn('<td>Case verdict</td><td><i class="PASS">0</i></td><td><i class="FAIL">1</i>', leaf)
+        self.assertIn('href="run-E.html">E</a> · fixture-2 · Targeted', leaf)
+        self.assertIn('href="evidence/E/lines/1.html#L7"', leaf)
+        self.assertIn('href="evidence/E/serial.txt"', leaf)
+        self.assertNotIn('href="evidence/F/', leaf)
+        self.assertNotIn("Observed leaf verdicts", leaf)
+        entry = latest("riscv:vector")
+        self.assertIn('<td>Entry verdict</td><td><i class="PASS">1</i></td>', entry)
+        self.assertIn('<td>Observed leaf verdicts</td><td><i class="PASS">0</i></td><td><i class="FAIL">1</i>', entry)
+        skipped = latest("mm:map")
+        self.assertIn('<td><i class="SKIP">1</i></td>', skipped)
+        self.assertIn('No child verdicts were observed', skipped)
+
+    def test_english_history_and_colored_collection_numbers(self):
+        self.cli("C")
+        overview = store.read(self.site / "overview.json")
+        self.assertEqual(overview["trend"], ["A", "B", "C", "D"])
+        self.assertEqual(overview["fixed_baseline"]["trend"], ["C"])
+        page = (self.site / "index.html").read_text()
+        collections = page.split("Collections in the latest complete full run", 1)[1].split("</table>", 1)[0]
+        self.assertIn('<th>PASS</th><th>FAIL</th><th>SKIP</th>', collections)
+        self.assertIn('<td><i class="PASS">1</i></td><td><i class="FAIL">0</i></td><td><i class="SKIP">1</i></td>', collections)
+        self.assertIn("Full runs cover the installed KernelCI registry", page)
+        for name in ("index.html", "runs.html", "tests.html", "run-C.html", "evidence/C/lines/1.html"):
+            text = (self.site / name).read_text()
+            self.assertIn('<html lang="en">', text)
+            self.assertNotRegex(text, r"[\u3400-\u9fff]")
+        source = self.root / "runs/C/manifest.json"
+        manifest = self.site / "evidence/C/manifest.txt"
+        self.assertEqual(source.read_bytes(), manifest.read_bytes())
+        self.assertIn("安装清单", manifest.read_text())
 
     def test_verify_published_history(self):
         self.cli()

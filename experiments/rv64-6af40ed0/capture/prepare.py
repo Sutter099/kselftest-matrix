@@ -154,7 +154,8 @@ def prepare(rid, base, scope, title, what, why, cpu='rv64,v=on', setup=':', over
                    inventory=str(inventory_path)),
         change=dict(kind='environment' if base else 'baseline', title=title, what=what, why=why),
         bind_guest=True,
-        notice='KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。',
+        notice=('Full runs cover the installed KernelCI registry, not unregistered upstream tests. '
+                'The stock runner uses -o 25; raw serial output from isolated QEMU guests is joined in plan order.'),
     )
     with Path(rid + '.json').open('x') as dest:
         dest.write(json.dumps(obj, ensure_ascii=False, indent=2) + '\n')

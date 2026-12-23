@@ -9,26 +9,104 @@ import os
 import re
 import shutil
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import store
-from .compare import audit, collection_history, compare, counts
+from .compare import MISSING, audit, collection_history, compare, counts
 
 TEMPLATE = Path(__file__).with_name("dashboard.html")
 LABEL = {
-    "one_side": "单侧记录",
-    "missing": "缺判决",
-    "ambiguous": "名称歧义",
-    "reason_changed": "诊断改变",
-    "coverage": "解锁",
-    "newly_exercised": "跳过后出现异常",
-    "lost_coverage": "转为跳过",
-    "now_skipped": "改判跳过，非通过",
-    "recovered": "转通过",
-    "regression_candidate": "疑似退化",
-    "changed": "其他变化",
+    "one_side": "One-sided observation",
+    "missing": "Missing verdict",
+    "ambiguous": "Ambiguous name",
+    "reason_changed": "Diagnostic changed",
+    "coverage": "SKIP → PASS (coverage)",
+    "newly_exercised": "No longer skipped",
+    "lost_coverage": "PASS → SKIP",
+    "now_skipped": "Now skipped, not passing",
+    "recovered": "Now passing",
+    "regression_candidate": "Possible regression",
+    "changed": "Other change",
 }
+
+# Localize known authored text in the read model only, never in evidence exports.
+DISPLAY_TEXT = {
+    "KernelCI 安装清单全量，不含上游未注册测试。原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。": (
+        "Full runs cover the installed KernelCI registry, not unregistered upstream tests. "
+        "The stock runner uses -o 25; raw serial output from isolated QEMU guests is joined in plan order."
+    ),
+    "未记录": "Not recorded",
+}
+INPUT_CHANGES = {
+    "platform": "Platform changed",
+    "profile": "Profile changed",
+    "inventory_changed": "Inventory changed",
+    "test_definition": "Test package changed",
+}
+
+
+def display_metadata(run):
+    out = dict(run, caveats=[DISPLAY_TEXT.get(s, s) for s in run["caveats"]])
+    if "notice" in run:
+        out["notice"] = DISPLAY_TEXT.get(run["notice"], run["notice"])
+    out["change"] = dict(run["change"])
+    for k in ("title", "what", "why"):
+        out["change"][k] = DISPLAY_TEXT.get(run["change"][k], run["change"][k])
+    return out
+
+
+def attempts(runs):
+    """Score only the entry plan of each attempt, never an audit cohort or child totals."""
+    points = {}
+    previous = None
+    previous_inventory = set()
+    for run in runs:
+        numbers = Counter()
+        for key in run["planned"]:
+            entry = run["entries"][key]
+            if "ambiguous_top" in entry["flags"]:
+                status = "AMBIGUOUS"
+            elif entry["status"] in MISSING:
+                status = "UNOBSERVED"
+            else:
+                status = entry["status"]
+            numbers[status] += 1
+        total = len(run["planned"])
+        missing = numbers["UNOBSERVED"] + numbers["AMBIGUOUS"]
+        observed = total - missing
+        changes = []
+        inventory = set(run["installed"])
+        if previous:
+            changes.extend(key for key in ("platform", "profile") if run[key] != previous[key])
+            if inventory != previous_inventory:
+                changes.append("inventory_changed")
+            expected, old_expected = run["env"]["tests"], previous["env"]["tests"]
+            actual = (run.get("observed") or {}).get("tests", expected)
+            old_actual = (previous.get("observed") or {}).get("tests", old_expected)
+            if (expected, actual) != (old_expected, old_actual):
+                changes.append("test_definition")
+        rid = run["id"]
+        scope = run["scope"]
+        points[rid] = dict(
+            run_id=rid,
+            version=run["version"],
+            scope=scope,
+            platform=run["platform"],
+            profile=run["profile"],
+            complete=run["complete"],
+            counts=dict(numbers),
+            requested=run.get("requested_scope", "full" if scope == "full" else run["planned"]),
+            execution_status=run.get("execution_status", "completed" if run["complete"] else "incomplete"),
+            denominator=total,
+            installed=len(inventory),
+            missing=missing,
+            observed=observed,
+            pass_rate=round(100 * numbers["PASS"] / total, 2) if observed else None,
+            changes_since_previous=changes,
+        )
+        previous, previous_inventory = run, inventory
+    return points
 
 
 def md(value):
@@ -40,17 +118,18 @@ def key(s):
     return re.sub("[^a-zA-Z0-9-]", "-", s)[:36] + "-" + hashlib.sha256(s.encode()).hexdigest()[:16]
 
 
+def number_cells(numbers):
+    primary = ("PASS", "FAIL", "SKIP")
+    other = sum(v for k, v in numbers.items() if k not in primary)
+    return " | ".join(str(n) for n in (*(numbers.get(k, 0) for k in primary), other))
+
+
 def ps(rows):
-    n = counts(rows)
-    return (
-        " / ".join(str(n.pop(x, 0)) for x in ("PASS", "FAIL", "SKIP"))
-        + " / "
-        + str(sum(n.values()))
-    )
+    return number_cells(counts(rows))
 
 
 def summary(items):
-    return " · ".join(f"{k} {v}" for k, v in items.items()) or "无"
+    return " · ".join(f"{k} {v}" for k, v in items.items()) or "None"
 
 
 def link(rid, line, text=None):
@@ -96,17 +175,18 @@ def evidence(source, dest, r):
 
 
 def line_page(pages, number, lines, rid, more):
-    prev = f'<a href="{number - 1}.html">← 前页</a>' if number > 1 else ""
-    nxt = f'<a href="{number + 1}.html">后页 →</a>' if more else ""
+    prev = f'<a href="{number - 1}.html">← Previous page</a>' if number > 1 else ""
+    nxt = f'<a href="{number + 1}.html">Next page →</a>' if more else ""
     write(
         pages / f"{number}.html",
         [
-            '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+            '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
             f"<title>{rid} · serial</title><style>body{{background:#122334;color:#d9e7ef;font:14px/1.55 monospace}}",
             "a{color:#62d0c0}div{white-space:pre-wrap;overflow-wrap:anywhere;scroll-margin-top:35vh}div a{display:inline-block;width:6ch;text-align:right;color:#85b6d1}",
             ":target{background:#ffee96;color:#16190a}:target a{color:#16556b}nav{background:#122334;position:sticky;top:0;padding:1em}</style>",
-            f'<nav>{rid} · {prev} <a href="../serial.txt">原始串口</a> {nxt}</nav>',
+            f'<nav>{rid} · {prev} <a href="../serial.txt">Raw serial log</a> {nxt}</nav>',
             *lines,
+            "</html>",
         ],
     )
 
@@ -122,29 +202,29 @@ def comparison(site, a, b):
     lines = [
         f"# {a['id']} → {b['id']} · {md(b['change']['title'])}",
         "",
-        "[总览](README.md)",
+        "[Overview](README.md)",
         "",
         md(b["change"]["what"]),
         "",
-        "为什么改：" + md(b["change"]["why"]),
+        "Intent: " + md(b["change"]["why"]),
         "",
-        f"[修改原文](evidence/{b['id']}/changes.txt) · [环境与参数](evidence/{b['id']}/manifest.txt)",
+        f"[Original changes](evidence/{b['id']}/changes.txt) · [Environment and parameters](evidence/{b['id']}/manifest.txt)",
         "",
         *["> " + md(w) for w in d["warnings"]],
         "",
-        f"同身份入口 {d['paired']} · {summary(d['matched_counts'][0])} → {summary(d['matched_counts'][1])}",
+        f"Matched entries: {d['paired']} · {summary(d['matched_counts'][0])} → {summary(d['matched_counts'][1])}",
         "",
-        f"同名且唯一的可见子项 {d['paired_subs']} · {summary(d['matched_sub_counts'][0])} → {summary(d['matched_sub_counts'][1])}",
+        f"Matched unique children: {d['paired_subs']} · {summary(d['matched_sub_counts'][0])} → {summary(d['matched_sub_counts'][1])}",
         "",
-        "入口翻转：" + summary(d["entries"]),
+        "Entry flips: " + summary(d["entries"]),
         "",
-        "子项翻转：" + summary(d["subs"]),
+        "Child flips: " + summary(d["subs"]),
         "",
-        "单侧、歧义和无判决不算翻转。原因由实验者填写，不由状态推断。",
+        "One-sided, ambiguous and missing verdicts are not flips. Explanations are authored, not inferred from status.",
         "",
-        f"翻转待补证 {len(pending)} · 已引用 {len(cited)} · 引文不等于因果证明 · [审计清单](audit-{b['id']}.json)",
+        f"Flips needing evidence: {len(pending)} · Cited: {len(cited)} · Citations do not prove causation · [Audit](audit-{b['id']}.json)",
         "",
-        "| 入口 / 子项 | 改前 | 改后 | 分类 | 解释 |",
+        "| Entry / Child | Before | After | Category | Explanation |",
         "|---|---|---|---|---|",
     ]
     for x in d["rows"]:
@@ -152,47 +232,66 @@ def comparison(site, a, b):
         old = link(a["id"], x["lines"][0], x["before"])
         new = link(b["id"], x["lines"][1], x["after"])
         key_pair = (x["entry"], x["name"])
-        note = b["change"]["explanation"].get(x["entry"], "未归因")
+        note = b["change"]["explanation"].get(x["entry"], "Not attributed")
         observed = b if x["entry"] in b["entries"] else a
         name = f"[{md(name)}](test-{key(x['entry'])}.md#{observed['id'].lower()})"
         if key_pair in pending:
-            note = "待补证 · " + note
+            note = "Needs evidence · " + note
         elif key_pair in cited:
-            note = "已引用 · " + note
+            note = "Cited · " + note
         lines.append(f"| {name} | {old} | {new} | {LABEL[x['category']]} | {md(note)} |")
     if d["flag_changes"]:
-        lines += ["", "## 覆盖标记变化", ""]
+        lines += ["", "## Coverage flag changes", ""]
         for k, (old, new) in d["flag_changes"].items():
             lines.append(
-                f"- [{md(k)}](test-{key(k)}.md)：{md(', '.join(old) or '—')} → {md(', '.join(new) or '—')}"
+                f"- [{md(k)}](test-{key(k)}.md): {md(', '.join(old) or '—')} → {md(', '.join(new) or '—')}"
             )
     lines += [
         "",
-        "## 最终 Kconfig 变化",
+        "## Effective Kconfig changes",
         "",
-        *["- " + md(v) for v in b["config_diff"] or ["无变化"]],
+        *["- " + md(v) for v in b["config_diff"] or ["No changes"]],
     ]
     write(site / f"diff-{b['id']}.md", lines)
     return summary(d["entries"]), summary(d["subs"])
 
 
 def entry_page(site, k, runs):
+    latest, entry = runs[-1]
+    rid = latest["id"]
+    seen = entry["status"] not in MISSING and "ambiguous_top" not in entry["flags"]
+    verdict = ps([entry] if seen else [])
+    children = ps(entry["subs"])
     # One history per identity; the Markdown subtest matrix is sparse by design.
     lines = [
         f"# {md(k)}",
         "",
-        "[总览](README.md)",
+        "[Overview](README.md)",
         "",
-        "子项列按 PASS / FAIL / SKIP / 其他。只列实际计划该入口的轮次，未调度不等于跳过。",
+        "## Latest selected attempt",
         "",
-        "| 轮次 | 入口 | 子项 | 修改 | 解释或假设 | 证据限制 |",
-        "|---|---|---|---|---|---|",
+        f"[{rid}](run-{rid}.md) · {md(latest['version'])} · {latest['scope'].title()} · {'Complete' if latest['complete'] else 'Incomplete'}",
+        "",
+        "| Level | PASS | FAIL | SKIP | Other |",
+        "|---|---:|---:|---:|---:|",
+        f"| Entry verdict | {verdict} |",
+        f"| Observed children | {children} |",
+        "",
+        link(rid, entry["line"], "Verdict line") + " · " + f"[Raw serial log for {rid}](evidence/{rid}/serial.txt)"
+        if seen else f"No usable verdict for this entry. Earlier observations are not substituted. [Raw serial log for {rid}](evidence/{rid}/serial.txt)",
+        "",
+        "## Entry history",
+        "",
+        "Only attempts that selected this entry are shown. Unscheduled does not mean skipped. Child counts include visible verdicts only.",
+        "",
+        "| Attempt | Entry verdict | Child PASS | Child FAIL | Child SKIP | Child Other | Change | Explanation or hypothesis | Evidence limits |",
+        "|---|---|---:|---:|---:|---:|---|---|---|",
     ]
     sections = []
     for r, e in reversed(runs):
         rid, c = r["id"], r["change"]
-        note = c["explanation"].get(k, "未单独归因")
-        flags = ", ".join(e["flags"]) or ("无子项判决" if not e["subs"] else "—")
+        note = c["explanation"].get(k, "Not attributed separately")
+        flags = ", ".join(e["flags"]) or ("No child verdicts" if not e["subs"] else "—")
         lines.append(
             f"| [{rid}](#{rid.lower()}) | {link(rid, e['line'], e['status'])} | {ps(e['subs'])} | {md(c['what'])} | {md(note)} | {md(flags)} |"
         )
@@ -200,30 +299,30 @@ def entry_page(site, k, runs):
             "",
             f"## {rid}",
             "",
-            f"[原串口](evidence/{rid}/serial.txt) · [配置](evidence/{rid}/config.txt) · [环境](evidence/{rid}/manifest.txt)",
+            f"[Raw serial log](evidence/{rid}/serial.txt) · [Config](evidence/{rid}/config.txt) · [Environment](evidence/{rid}/manifest.txt)",
             "",
-            "目的：" + md(c["why"]),
+            "Intent: " + md(c["why"]),
             "",
-            "入口诊断：" + md(e["reason"] or "—"),
+            "Entry diagnostic: " + md(e["reason"] or "—"),
             "",
         ]
         if r["base"]:
-            sections += [f"[与 {r['base']} 的逐项变化](diff-{rid}.md)", ""]
+            sections += [f"[Changes against {r['base']}](diff-{rid}.md)", ""]
         for note in r["reviews"]:
             if note["entry"] == k:
                 refs = " ".join(link(rid, n) for n in note["lines"])
                 sections += [
-                    f"- {md(note['confidence'])} · {md(note['author'])} · {md(note.get('sub') or k)}：{md(note['reason'])} {refs}",
+                    f"- {md(note['confidence'])} · {md(note['author'])} · {md(note.get('sub') or k)}: {md(note['reason'])} {refs}",
                     "",
                 ]
         if e["subs"]:
-            sections += ["| 子项 | 判决与原文 | 诊断 |", "|---|---|---|"]
+            sections += ["| Child | Verdict and source | Diagnostic |", "|---|---|---|"]
             sections.extend(
                 f"| {md(s['name'])} | {link(rid, s['line'], s['status'])} | {md(s['reason'])} |"
                 for s in e["subs"]
             )
         else:
-            sections.append("没有可识别的子项判决。")
+            sections.append("No recognizable child verdicts.")
     write(site / f"test-{key(k)}.md", lines + sections)
 
 
@@ -231,7 +330,7 @@ def track_flips(d, level, status):
     if status:
         return status
     if not d["paired" if level == "entries" else "paired_subs"]:
-        return "无配对"
+        return "No matched verdicts"
     return summary(d[level])
 
 
@@ -242,14 +341,14 @@ def collection_pages(site, runs):
     for col, track in tracks.items():
         slug = key(col)
         lines = [
-            f"# {md(col)} · 改进历史",
+            f"# {md(col)} · Collection history",
             "",
-            "[总览](README.md)",
+            "[Overview](README.md)",
             "",
-            "按归档顺序，仅列调度过该集合的轮次。入口和子项分开统计，变化只比较登记基线上的共同身份。专项不回填全量。",
+            "Archive order. Only attempts that selected this collection are shown. Entry and child counts are separate. Changes use matched identities in the registered baseline. Targeted runs do not backfill full runs.",
             "",
-            "| 轮次 | 登记基线 | 计划 / 安装 | 修改 | 入口 | 可见子项 | 入口翻转 | 子项翻转 |",
-            "|---|---|---|---|---|---|---|---|",
+            "| Attempt | Registered baseline | Planned | Installed | Change | Entry PASS | Entry FAIL | Entry SKIP | Entry Other | Child PASS | Child FAIL | Child SKIP | Child Other | Entry flips | Child flips |",
+            "|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
         ]
         details = []
         for i, point in enumerate(track, 1):
@@ -257,35 +356,35 @@ def collection_pages(site, runs):
             r = by_id[rid]
             change = r["change"]
             caution = (
-                "未闭合 · 仅供观察"
+                "Incomplete · Observation only"
                 if not point["complete"]
-                else "仅供观察"
+                else "Observation only"
                 if d and not point["qualified"]
                 else ""
             )
             status = (
-                "起始记录"
+                "First observation"
                 if not base
-                else "基线未调度本集合"
+                else "Baseline did not select this collection"
                 if not d
-                else "无共同判决"
+                else "No shared verdicts"
                 if not d["paired"] and not d["paired_subs"]
                 else ""
             )
             lines.append(
-                f"| [{rid}](#r{i}) {caution} | {base or '—'} | {point['scheduled']} / {point['installed']} | {md(change['title'])} | {summary(point['entries'])} | {summary(point['subs'])} | {track_flips(d, 'entries', status)} | {track_flips(d, 'subs', status)} |"
+                f"| [{rid}](#r{i}) {caution} | {base or '—'} | {point['scheduled']} | {point['installed']} | {md(change['title'])} | {number_cells(point['entries'])} | {number_cells(point['subs'])} | {track_flips(d, 'entries', status)} | {track_flips(d, 'subs', status)} |"
             )
             details += [
                 "",
                 f"## R{i}",
                 "",
-                f"**{rid} · {md(change['title'])}** · {md(r['profile'])} · {md(r['at'])} · {caution or '入口闭合'}",
+                f"**{rid} · {md(change['title'])}** · {md(r['profile'])} · {md(r['at'])} · {caution or 'Complete'}",
                 "",
-                f"[本轮入口](collection-{rid}-{slug}.md) · [修改原文](evidence/{rid}/changes.txt) · [配置](evidence/{rid}/config.txt) · [环境](evidence/{rid}/manifest.txt) · [串口](evidence/{rid}/serial.txt)",
+                f"[Selected entries](collection-{rid}-{slug}.md) · [Original changes](evidence/{rid}/changes.txt) · [Config](evidence/{rid}/config.txt) · [Environment](evidence/{rid}/manifest.txt) · [Raw serial log](evidence/{rid}/serial.txt)",
                 "",
-                f"改动：{md(change['what'])}",
+                f"Change: {md(change['what'])}",
                 "",
-                f"动机：{md(change['why'])}",
+                f"Intent: {md(change['why'])}",
                 "",
             ]
             if not d:
@@ -294,14 +393,14 @@ def collection_pages(site, runs):
             details.extend("> " + md(w) for w in d["warnings"])
             details += [
                 "",
-                f"{base} → {rid} · 共同入口 {d['paired']}：{summary(d['matched_counts'][0])} → {summary(d['matched_counts'][1])}",
+                f"{base} → {rid} · Matched entries: {d['paired']} · {summary(d['matched_counts'][0])} → {summary(d['matched_counts'][1])}",
                 "",
-                f"共同子项 {d['paired_subs']}：{summary(d['matched_sub_counts'][0])} → {summary(d['matched_sub_counts'][1])}",
+                f"Matched children: {d['paired_subs']} · {summary(d['matched_sub_counts'][0])} → {summary(d['matched_sub_counts'][1])}",
                 "",
             ]
             if d["rows"]:
                 details += [
-                    "| 入口 / 子项 | 改前 | 改后 | 分类 | 入口说明 |",
+                    "| Entry / Child | Before | After | Category | Entry notes |",
                     "|---|---|---|---|---|",
                 ]
             for x in d["rows"]:
@@ -316,7 +415,7 @@ def collection_pages(site, runs):
             for k, (before, after) in d["flag_changes"].items():
                 details += [
                     "",
-                    f"覆盖标记 · {md(k)}：{md(', '.join(before) or '—')} → {md(', '.join(after) or '—')}",
+                    f"Coverage flags · {md(k)}: {md(', '.join(before) or '—')} → {md(', '.join(after) or '—')}",
                 ]
             # Keep observations once in the dashboard; diff rows are derived on demand.
             point["delta"] = {
@@ -340,12 +439,12 @@ def markdown(site, data):
     by_id = {r["id"]: r for r in runs}
     focus = by_id.get(data["current"], runs[-1])
     timeline = [
-        "## 实验时间线",
+        "## Pass rate by attempt",
         "",
-        "按归档顺序。入口与子项计数均按 PASS / FAIL / SKIP / 其他。",
+        "Archive order. Each rate is observed PASS divided by that attempt's planned entry total. Targeted rates are not full-suite results. N/A means no usable entry verdicts; missing verdicts do not shrink the denominator.",
         "",
-        "| 轮次 | 范围 | 入口 | 可见子项 | 改动与动机 | 相对基线的入口变化 | 子项变化 |",
-        "|---|---|---|---|---|---|---|",
+        "| Attempt | Version | Scope | Evidence | PASS | Planned | Installed | Missing | Pass rate | Input changes from prior attempt | Change and intent | Entry flips vs. baseline | Child flips vs. baseline |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|---|---|---|---|",
     ]
     histories = defaultdict(list)
     for r in runs:
@@ -357,8 +456,12 @@ def markdown(site, data):
         if r["base"]:
             de, ds = comparison(site, by_id[r["base"]], r)
             caption = f"[{caption}](diff-{rid}.md)"
+        p = data["attempts"][rid]
+        rate = f"{p['pass_rate']:.2f}%" if p["pass_rate"] is not None else "N/A"
+        evidence_status = "Complete" if p["complete"] and not p["missing"] else "Incomplete"
+        input_changes = ", ".join(INPUT_CHANGES[k] for k in p["changes_since_previous"]) or "—"
         timeline.append(
-            f"| [{rid}](run-{rid}.md) | {r['scope']} · {'入口闭合' if r['complete'] else '未闭合'} | {ps(r['entries'].values())} | {ps(s for e in r['entries'].values() for s in e['subs'])} | {caption} · {md(c['why'])} | {de} | {ds} |"
+            f"| [{rid}](run-{rid}.md) | {md(r['version'])} | {r['scope'].title()} | {evidence_status} | {p['counts'].get('PASS', 0)} | {p['denominator']} | {p['installed']} | {p['missing']} | {rate} | {input_changes} | {caption} · {md(c['why'])} | {de} | {ds} |"
         )
     for k, history in histories.items():
         entry_page(site, k, history)
@@ -367,22 +470,22 @@ def markdown(site, data):
         header = [
             f"# {rid} · " + md(r["change"]["title"]),
             "",
-            "[实验时间线](README.md) · [交互浏览](index.html) · [入口 CSV](entries.csv) · [子项 CSV](subtests.csv)",
+            "[Timeline](README.md) · [Interactive dashboard](index.html) · [Entry CSV](entries.csv) · [Child CSV](subtests.csv)",
             "",
             " · ".join(md(r[k]) for k in ["at", "platform", "profile", "version", "scope"]),
             "",
-            f"安装 {len(r['installed'])} · 计划 {len(r['entries'])} · {'入口闭合' if r['complete'] else '未闭合'}",
+            f"Installed: {len(r['installed'])} · Planned: {len(r['planned'])} · {'Complete' if r['complete'] else 'Incomplete'}",
             "",
-            "入口：" + summary(counts(r["entries"].values())),
+            "Entries: " + summary(counts(r["entries"].values())),
             "",
-            "可见子项：" + summary(counts(s for e in r["entries"].values() for s in e["subs"])),
+            "Observed children: " + summary(counts(s for e in r["entries"].values() for s in e["subs"])),
             "",
-            f"[环境](evidence/{rid}/manifest.txt) · [配置](evidence/{rid}/config.txt) · [串口](evidence/{rid}/serial.txt) · [改动](evidence/{rid}/changes.txt)",
+            f"[Environment](evidence/{rid}/manifest.txt) · [Config](evidence/{rid}/config.txt) · [Raw serial log](evidence/{rid}/serial.txt) · [Original changes](evidence/{rid}/changes.txt)",
             "",
             *["> " + md(v) for v in r["issues"] + r["caveats"]],
             "",
-            "| 集合 | 安装 | 计划 | PASS | FAIL | SKIP | 其他 | 子项 P / F / S / 其他 |",
-            "|---|---:|---:|---:|---:|---:|---:|---|",
+            "| Collection | Installed | Planned | Entry PASS | Entry FAIL | Entry SKIP | Entry Other | Child PASS | Child FAIL | Child SKIP | Child Other |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
         groups = defaultdict(list)
         for k in r["installed"]:
@@ -392,21 +495,21 @@ def markdown(site, data):
             chosen = [r["entries"][k] for k in subset if k in r["entries"]]
             target = f"collection-{rid}-{key(col)}.md"
             header.append(
-                f"| [{md(col)}]({target}) | {len(subset)} | {len(chosen)} | {ps(chosen).replace(' / ', ' | ')} | {ps(s for x in chosen for s in x['subs'])} |"
+                f"| [{md(col)}]({target}) | {len(subset)} | {len(chosen)} | {ps(chosen)} | {ps(s for x in chosen for s in x['subs'])} |"
             )
             detail = [
                 f"# {md(col)} · {rid}",
                 "",
-                f"[本轮](run-{rid}.md) · [总览](README.md)"
-                + (f" · [本集合改进历史](history-{key(col)}.md)" if col in data["tracks"] else ""),
+                f"[Attempt](run-{rid}.md) · [Overview](README.md)"
+                + (f" · [Collection history](history-{key(col)}.md)" if col in data["tracks"] else ""),
                 "",
-                "| 测试入口与历史 | 判决 | 子项 P / F / S / 其他 | 诊断 | 本轮解释 |",
-                "|---|---|---|---|---|",
+                "| Entry history | Verdict | Child PASS | Child FAIL | Child SKIP | Child Other | Diagnostic | Attempt notes |",
+                "|---|---|---:|---:|---:|---:|---|---|",
             ]
             for k in subset:
                 e = r["entries"].get(k)
                 if e is None:
-                    detail.append(f"| {md(k)} | 未调度 | — | — | — |")
+                    detail.append(f"| {md(k)} | Not selected | 0 | 0 | 0 | 0 | — | — |")
                     continue
                 why = r["change"]["explanation"].get(k, "—")
                 diag = "; ".join(filter(None, [e["reason"], *e["flags"]]))
@@ -417,13 +520,13 @@ def markdown(site, data):
         write(site / f"run-{rid}.md", header)
         if r is focus:
             note = (
-                "最近一次入口闭合的默认全量"
+                "Latest complete full run on the default profile"
                 if data["current"]
-                else "暂无合格全量，以下仅为最近归档"
+                else "No eligible full run; showing the latest archived attempt instead"
             )
             write(
                 site / "README.md",
-                [f"> {note}。全量仅指该实验的安装清单。", ""] + header + [""] + timeline,
+                [f"> {note}. Full runs cover the attempt's installed registry.", ""] + header + [""] + timeline,
             )
 
 
@@ -497,6 +600,8 @@ def build(root, site):
     }
     for r in data["runs"]:
         evidence(root / "runs" / r["id"], site / "evidence" / r["id"], r)
+    data["runs"] = [display_metadata(run) for run in data["runs"]]
+    data["attempts"] = attempts(data["runs"])
     data["tracks"] = collection_pages(site, data["runs"])
     markdown(site, data)
     export(site, data["runs"])

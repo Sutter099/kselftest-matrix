@@ -357,6 +357,8 @@ class _Manifest:
         if self.detailed:
             row["verdicts"].append({"line": line, "raw": kind, "reason": reason, "status": status})
         if row["line"] is not None:
+            if "ambiguous_top" not in row["flags"]:
+                row["flags"].append("ambiguous_top")
             self.issues.append(f"line {line}: duplicate verdict for {key}")
             return
         row.update(status=status, line=line, reason=reason)
@@ -395,7 +397,6 @@ class _Manifest:
             if ambiguous:
                 row["flags"].append("ambiguous_subtests")
             if self.detailed and len(row["verdicts"]) > 1:
-                row["flags"].append("ambiguous_top")
                 row["ambiguous_top"] = [v["line"] for v in row["verdicts"]]
                 row.update(status="NO_RESULT", line=None, reason="")
                 continue

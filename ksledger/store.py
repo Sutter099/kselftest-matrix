@@ -250,9 +250,9 @@ def inspect(folder, m, *, detailed=False) -> dict:
     result["issues"].extend(missing + problems)
     warnings = []
     if not hashes:
-        warnings.append("未采集 guest 配置摘要，无法独立核对最终配置。")
+        warnings.append("Guest config digest not captured; the effective configuration cannot be independently checked.")
     if any("malformed_inner_plan" in e["flags"] for e in result["entries"].values()):
-        warnings.append("子计划异常，子项只统计日志中可见的判决。")
+        warnings.append("Malformed nested plan; child counts include only visible verdicts.")
     if m.get("notice"):
         warnings.append(m["notice"])
     return dict(
@@ -366,9 +366,9 @@ def load(root, *, detailed=False) -> dict:
         ]
         if run["unexplained_config"]:
             run["caveats"].append(
-                "未逐项说明的配置差异："
+                "Unexplained config differences: "
                 + ", ".join(run["unexplained_config"][:8])
-                + f"，共 {len(run['unexplained_config'])} 项。"
+                + f" ({len(run['unexplained_config'])} total)."
             )
         rows.append(run)
     current = next(

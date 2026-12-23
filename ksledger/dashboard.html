@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>kselftest · 测试证据台</title>
+<title>kselftest · Test evidence</title>
 <style>
 *{box-sizing:border-box;min-width:0}
 :root{--edge:#e0e6eb;--sub:#576a7c;--link:#135eb4;--tint:#edf5ff;--code:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace}
@@ -63,33 +63,32 @@ select,.btn{cursor:pointer;max-width:min(100%,340px)}
 .matrix th,.matrix td{padding:14px 20px;border-top:1px solid var(--edge)}
 .matrix thead{background:#f4f7fa;color:#465d71;font-size:13px}
 .matrix thead th{padding-block:10px}
-.matrix thead th:nth-child(1){width:9%}
-.matrix thead th:nth-child(2){width:26%}
-.matrix thead th:nth-child(4){width:16%}
+.matrix thead th:first-child{width:8%}
+.matrix thead th:nth-child(2){width:27%}
+.matrix thead th:last-child{width:16%}
+.matrix .number,.matrix .number b{text-align:right;color:var(--ink,#486073)}
 .matrix tbody td:first-child{color:var(--sub)}
 .matrix tbody th a{font:600 15px/1.5 var(--code);color:#183854}
 .matrix tbody tr:hover{background:#f6faff}
 .matrix tfoot{background:#f2f7fd;font-weight:650}
 .matrix .open{display:inline-block;padding-block:4px}
 .matrix .open:after{content:' →'}
-.tally{display:grid;grid-template-columns:repeat(4,1fr);align-items:center;gap:8px}
-.tally span{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:13px}
-.tally b{font-size:17px;font-weight:650}
-.tally .none{color:#697b8a}
+.matrix .number b{font-size:16px;font-weight:650}
+.attempts-table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}
+.attempts-table th,.attempts-table td{padding:8px 12px;border-top:1px solid var(--edge)}
+.table-scroll{overflow:auto}
 @media(max-width:800px){
  .matrix th,.matrix td{padding:12px 8px}.matrix thead th:first-child{width:10%}.matrix thead th:nth-child(2){width:24%}
- .tally{gap:4px}.tally span{gap:5px}.matrix tbody th a{font-size:13px}
+ .matrix tbody th a{font-size:13px}
  .overview input{width:auto;flex:1 1 120px}
 }
 @media(max-width:600px){
  .matrix th,.matrix td{padding:9px 3px;text-align:center;font-size:12px}
- .matrix thead th:nth-child(1){width:11%}.matrix thead th:nth-child(2){width:28%}.matrix thead th:nth-child(4){width:14%}
+ .matrix thead th:first-child{width:8%}.matrix thead th:nth-child(2){width:27%}.matrix thead th:last-child{width:14%}
  .matrix tbody th a{font-size:12px}.matrix .open:after{content:none}.matrix .open{display:block;padding-block:11px}
- .tally{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr;gap:0}.tally span{flex-direction:column;gap:0;font-size:12px}.tally b{font-size:15px}
+ .matrix .number{text-align:center}.matrix .number b{font-size:14px}
  .switch button{padding:5px 8px;font-size:13px}.overview h2{font-size:16px}.overview select,.overview input{font-size:14px;padding:6px 8px}
 }
-.bar{display:flex;gap:2px;background:#edf1f4;height:7px;overflow:hidden;border-radius:6px}
-.bar i{background:var(--bar)}
 .strip{border-top:1px solid var(--edge);padding:10px 20px}
 .grid{display:grid;align-items:center;gap:14px;padding:11px 20px;border-top:1px solid #e9eef3}
 .grid:hover{background:#f8fbff}
@@ -111,19 +110,20 @@ footer{margin-top:22px;text-align:center}
 @media(max-width:860px){.round{grid-template-columns:1fr;gap:6px}.round.label{display:none}.round>div:first-child,.round>div:nth-child(3){display:flex;gap:10px;flex-wrap:wrap;align-items:center}.round>div:nth-child(2){padding-block:3px}.round{padding-block:16px}}
 </style>
 <header><div class="wrap">
-<strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#56dfc0" rx="8"/><path d="M5 17h5l4-10 5 18 3-8h5" stroke="#102b40" stroke-width="2.7" stroke-linejoin="round" fill="none"/></svg>kselftest · 测试证据台</strong>
+<strong><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#56dfc0" rx="8"/><path d="M5 17h5l4-10 5 18 3-8h5" stroke="#102b40" stroke-width="2.7" stroke-linejoin="round" fill="none"/></svg>kselftest · Test evidence</strong>
 <nav></nav></div></header>
-<main class="wrap"><noscript>请启用 JavaScript 查看本地测试记录。</noscript></main>
+<main class="wrap"><noscript>Enable JavaScript to browse the local test records.</noscript></main>
 <script id="ledger" type="application/json">__LEDGER_JSON__</script>
 <script>
 'use strict';
-const {current,runs,head,processor,tracks}=JSON.parse(document.querySelector('#ledger').textContent);
+const {current,runs,head,processor,tracks,attempts}=JSON.parse(document.querySelector('#ledger').textContent);
 const byId=new Map(runs.map(r=>[r.id,r])),recent=runs.slice().reverse();
 const main=document.querySelector('main'),nav=document.querySelector('nav');
-const tabs={home:'总览',list:'测试入口',history:'轮次历史',diff:'两轮对比',env:'环境证据'};
+const tabs={home:'Overview',list:'Test entries',history:'Attempts',diff:'Compare runs',env:'Environment'};
 const states='PASS FAIL SKIP TIMEOUT XFAIL XPASS ERROR NO_RESULT NOT_STARTED CONFIG_UNMET'.split(' ');
-const groups=['PASS','FAIL','SKIP','other'], labels=['通过','失败','跳过','其他'];
-const collection=id=>id.split(':',1)[0],scope=r=>r.scope==='full'?'全量':'专项';
+const groups=['PASS','FAIL','SKIP','other'], labels=['PASS','FAIL','SKIP','Other'];
+const collection=id=>id.split(':',1)[0],scope=r=>r.scope==='full'?'Full':'Targeted only';
+const inputChanges={platform:'Platform changed',profile:'Profile changed',inventory_changed:'Inventory changed',test_definition:'Test package changed'};
 const get=(obj,k)=>Object.hasOwn(obj,k)?obj[k]:undefined;
 let r,v,p;
 function el(type,cls,...parts){
@@ -133,7 +133,7 @@ function el(type,cls,...parts){
  return node;
 }
 const div=(cls,...x)=>el('div',cls,...x), row=(...x)=>div('row',...x), box=(...x)=>div('box pad',...x);
-const title=x=>el('h2','',x),tag=(x,c='')=>el('span','tag '+c,x),badge=s=>s?tag(s,s):tag('无记录');
+const title=x=>el('h2','',x),tag=(x,c='')=>el('span','tag '+c,x),badge=s=>s?tag(s,s):tag('No record');
 function route(view,args={},run=r){return '#'+new URLSearchParams({v:view,r:run.id,...args})}
 function link(text,href,cls=''){const a=el('a',cls,text);a.href=href;return a}
 function select(label,options,value,action){
@@ -141,28 +141,23 @@ function select(label,options,value,action){
  for(const opt of options){const [k,t]=Array.isArray(opt)?opt:[opt,opt];s.add(new Option(t,k,false,k===value))}
  s.onchange=()=>action(s.value);return s;
 }
-const choose=(label,x,go)=>select(label,recent.map(t=>[t.id,`${t.id} · ${scope(t)}${t.complete?'':' · 不完整'}`]),x.id,go);
+const choose=(label,x,go)=>select(label,recent.map(t=>[t.id,`${t.id} · ${scope(t)}${t.complete?'':' · Incomplete'}`]),x.id,go);
 function stats(items){
  const n={total:items.length,PASS:0,FAIL:0,SKIP:0,other:0};
  for(const x of items){n[x.status]=(n[x.status]||0)+1;if(!groups.includes(x.status))n.other++}
  return n;
 }
-function bar(n){return div('bar',groups.filter(k=>n[k]).map(k=>{
- const i=el('i',k);i.style.flex=n[k];i.title=`${k==='other'?'其他':k} ${n[k]}`;return i;
-}))}
-function tally(n){
- return div('tally',groups.map((k,i)=>(k!=='other'||n.other>0)&&
-  el('span',n[k]?k:'none',labels[i],el('b','',n[k]))));
-}
+const tally=n=>groups.map(k=>el('td','number',el('b',k,n[k])));
+const tallyHeader=label=>groups.map((_,i)=>el('th','number',`${label} ${labels[i]}`));
 function overview(rows,all,leaves){
  const search=el('input'),count=el('small'),body=el('tbody'),foot=el('tfoot');
- const mode=div('switch'),heading=el('th'),summary=div('strip row muted');
- const filter=select('筛选集合',[['','全部类别'],['zero','无判决'],...groups.map((k,i)=>[k,'含'+labels[i]])],p.s||'',s=>update('s',s));
- search.type='search';search.placeholder='搜索类别名称';search.setAttribute('aria-label',search.placeholder);search.value=p.q||'';
+ const mode=div('switch'),heading=el('tr'),summary=div('strip row muted');
+ const filter=select('Filter collections',[['','All collections'],['zero','No verdicts'],...groups.map((k,i)=>[k,'With '+labels[i]])],p.s||'',s=>update('s',s));
+ search.type='search';search.placeholder='Search collection names';search.setAttribute('aria-label',search.placeholder);search.value=p.q||'';
  count.setAttribute('aria-live','polite');
- const table=el('table','matrix',el('thead','',el('tr','',el('th','','序号'),el('th','','类别名称'),heading,el('th','','详情'))),body,foot);
- table.setAttribute('aria-label','各类别测试结果');
- for(const [key,label] of [['','按入口'],['sub','按子测试']]){
+ const table=el('table','matrix',el('thead','',heading),body,foot);
+ table.setAttribute('aria-label','Results by collection');
+ for(const [key,label] of [['','By entry'],['sub','By child']]){
   const button=el('button','',label);
   button.onclick=()=>{delete p.s;filter.value='';update('level',key)};mode.append(button);
  }
@@ -171,28 +166,28 @@ function overview(rows,all,leaves){
  }
  function refresh(){
   const sub=p.level==='sub',s=filter.value,q=search.value.trim().toLowerCase();
-  heading.textContent=sub?'子测试统计':'测试入口统计';
+  heading.replaceChildren(el('th','','#'),el('th','','Collection'),...tallyHeader(sub?'Child':'Entry'),el('th','','Details'));
   mode.children[0].setAttribute('aria-pressed',!sub);mode.children[1].setAttribute('aria-pressed',sub);
   const visible=[];
   for(const [i,{c,entries,subs,installed}] of rows.entries()){
    const n=sub?subs:entries;
    if(!has(q,c)||(s&&(s==='zero'?n.total:!n[s])))continue;
-   const href=route('list',{c}),more=link('详情',href,'open');
-   more.setAttribute('aria-label','查看 '+c+' 详情');
-   const empty=installed===0?'无安装入口':!entries.total?'未调度':'无可见判决';
-   visible.push(el('tr','',el('td','',i+1),el('th','',link(c,href)),
-    el('td','',n.total?tally(n):el('small','',empty)),el('td','',more)));
+   const href=route('list',{c}),more=link('Open',href,'open');
+   more.setAttribute('aria-label',`Open ${c} collection`);
+   const empty=installed===0?'No installed entries':!entries.total?'Not selected':'No visible verdicts';
+   visible.push(el('tr','',el('td','',i+1),el('th','',link(c,href),!n.total&&div('muted',empty)),
+    ...tally(n),el('td','',more)));
   }
-  const blank=el('td','empty','没有匹配的类别');blank.colSpan=4;
+  const blank=el('td','empty','No matching collections');blank.colSpan=7;
   body.replaceChildren(...(visible.length?visible:[el('tr','',blank)]));
-  count.textContent=visible.length===rows.length?`共 ${rows.length} 类`:`${visible.length} / ${rows.length} 类`;
-  const total=sub?leaves:all,first=el('th','',`本轮合计 · ${total.total} 项`);first.colSpan=2;
-  foot.replaceChildren(el('tr','',first,el('td','',total.total?tally(total):'无可见判决'),el('td','',sub?null:link('全部',route('list'),'open'))));
-  summary.replaceChildren(sub?'只统计串口中可见的子测试判决。':'入口与子测试分开统计。',
+  count.textContent=visible.length===rows.length?`${rows.length} collections`:`${visible.length} / ${rows.length} collections`;
+  const total=sub?leaves:all,first=el('th','',`Total · ${total.total}`);first.colSpan=2;
+  foot.replaceChildren(el('tr','',first,...tally(total),el('td','',sub?null:link('All',route('list'),'open'))));
+  summary.replaceChildren(sub?'Only child verdicts visible in serial output are counted.':'Entry counts are separate from child counts. Other includes all remaining statuses, including missing verdicts.',
    ...states.slice(3).filter(k=>total[k]).map(k=>sub?tag(`${k} ${total[k]}`):link(`${k} ${total[k]}`,route('list',{s:k}))));
  }
  search.oninput=()=>update('q',search.value);refresh();
- return div('box overview',div('pad row between',row(title('测试类别'),count),mode,row(search,filter)),table,summary);
+ return div('box overview',div('pad row between',row(title('Collections'),count),mode,row(search,filter)),table,summary);
 }
 // Keep live filters addressable without replacing the focused input.
 function browse(name,items,columns,render,match,placeholder,options=[],extra=[]){
@@ -205,16 +200,31 @@ function browse(name,items,columns,render,match,placeholder,options=[],extra=[])
   const pages=Math.ceil(rows.length/size),page=Math.min(pages||1,Math.max(1,parseInt(p.page)||1));
   count.textContent=`${rows.length} / ${items.length}`;
   const turn=(text,i)=>link(text,route(v,{...p,page:i}),'btn');
-  out.replaceChildren(...rows.length?[columns,...rows.slice((page-1)*size,page*size).map(render)]:[div('empty',items.length?'没有匹配项，请更换筛选条件。':v==='diff'?'没有可列出的状态差异。':'本轮没有相关记录。')]);
-  if(pages>1)out.append(div('strip row between',page>1?turn('← 上一页',page-1):'',`${page} / ${pages}`,page<pages?turn('下一页 →',page+1):''));
+  out.replaceChildren(...rows.length?[columns,...rows.slice((page-1)*size,page*size).map(render)]:[div('empty',items.length?'No matches. Try a different filter.':v==='diff'?'No status differences to show.':'No relevant records for this attempt.')]);
+  if(pages>1)out.append(div('strip row between',page>1?turn('← Previous page',page-1):'',`${page} / ${pages}`,page<pages?turn('Next page →',page+1):''));
  }
  function update(k,val){delete p.page;if(val)p[k]=val;else delete p[k];history.replaceState(null,'',route(v,p));refresh()}
  input.oninput=()=>update('q',input.value);refresh();
- return div('box',div('pad row',title(name),count,extra,input,options.length>0&&select('筛选',options,p.s||'',s=>update('s',s))),out);
+ return div('box',div('pad row',title(name),count,extra,input,options.length>0&&select('Filter',options,p.s||'',s=>update('s',s))),out);
 }
 const has=(q,...x)=>!q||x.join(' ').toLowerCase().includes(q);
 function distribution(items){
- const n=stats(items);return `${n.PASS} PASS · ${n.FAIL} FAIL · ${n.SKIP} SKIP`+(n.other?` · 其他 ${n.other}`:'');
+ const n=stats(items);return `${n.PASS} PASS · ${n.FAIL} FAIL · ${n.SKIP} SKIP`+(n.other?` · ${n.other} other`:'');
+}
+function passRate(t){
+ const a=attempts[t.id];
+ return a.pass_rate==null?'N/A':`${a.pass_rate.toFixed(2)}%`;
+}
+function attemptOverview(){
+ const headers=['Attempt','Version','Scope','Platform / Profile','Evidence','PASS','Planned','Installed','Missing','Pass rate','Input changes from prior attempt'];
+ const rows=runs.map(t=>{
+  const a=attempts[t.id];
+  const evidence=a.complete&&!a.missing?'Complete':a.observed?'Incomplete':'Incomplete · No entry verdicts';
+  const cells=[link(t.id,route('home',{},t),'mono'),t.version,scope(t),`${t.platform} · ${t.profile}`,evidence,a.counts.PASS||0,a.denominator,a.installed,a.missing,passRate(t),a.changes_since_previous.map(k=>inputChanges[k]).join(' · ')||'—'];
+  return el('tr','',cells.map(x=>el('td','',x)));
+ });
+ return div('box',div('pad',title('Pass rate by attempt'),div('muted','Archive order. Each rate uses that attempt’s planned entries, including missing verdicts. N/A means no usable entry verdicts. Targeted rates are not full-suite results. Rates from different setups or inventories are not directly comparable.')),
+ div('table-scroll',el('table','attempts-table',el('thead','',el('tr','',headers.map(h=>el('th','',h)))),el('tbody','',rows))));
 }
 function home(){
  const names=new Set([...r.collections,...r.installed.map(collection),...Object.keys(r.entries).map(collection)]);
@@ -225,29 +235,29 @@ function home(){
  const all=Object.values(r.entries),leaves=all.flatMap(e=>e.subs);
  const absent=Object.keys(tracks).filter(c=>!map.has(c));
  const initial=runs.find(t=>t.profile===r.profile&&t.platform===r.platform&&t.scope===r.scope&&t.complete);
- main.append(overview(rows,stats(all),stats(leaves)),box(el('details','stack',
- el('summary','','本轮说明与导出　·　可见子项：',distribution(leaves)),
- div('muted',`安装 ${r.installed.length} · 计划 ${all.length} · 无子项判决的入口 ${all.filter(e=>!e.subs.length).length} · 子项不能与入口相加。`),
- initial&&initial!==r&&r.complete&&initial.planned.length===r.planned.length&&initial.planned.every(k=>get(r.entries,k))&&div('muted',`同范围入口 · ${initial.id} → ${r.id}　`+['PASS','FAIL','SKIP'].map(k=>`${k} ${stats(Object.values(initial.entries))[k]} → ${stats(all)[k]}`).join('　')),
- absent.length>0&&el('details','',el('summary','',`其他轮次的集合历史 · ${absent.length}`),row(...absent.map(c=>link(c,route('list',{c},byId.get(tracks[c].at(-1).id)))))),
- row(title(r.change.title),link('查看本轮修改与动机 →',route('env'))),
- row(initial&&initial!==r&&link('与首轮 '+initial.id+' 对比',route('diff',{a:initial.id}),'btn'),link(`全部 ${runs.length} 轮`,route('history'),'btn'),link('入口 CSV','entries.csv'),link('子项 CSV','subtests.csv'),link('Markdown','README.md')))));
+ main.append(attemptOverview(),overview(rows,stats(all),stats(leaves)),box(el('details','stack',
+ el('summary','','Attempt notes and exports · Observed children: ',distribution(leaves)),
+ div('muted',`Installed: ${r.installed.length} · Planned: ${all.length} · Entries without child verdicts: ${all.filter(e=>!e.subs.length).length} · Do not add child counts to entry counts.`),
+ initial&&initial!==r&&r.complete&&initial.planned.length===r.planned.length&&initial.planned.every(k=>get(r.entries,k))&&div('muted',`Entries with the same selection · ${initial.id} → ${r.id} · `+['PASS','FAIL','SKIP'].map(k=>`${k} ${stats(Object.values(initial.entries))[k]} → ${stats(all)[k]}`).join(' · ')),
+ absent.length>0&&el('details','',el('summary','',`Collections in other attempts · ${absent.length}`),row(...absent.map(c=>link(c,route('list',{c},byId.get(tracks[c].at(-1).id)))))),
+ row(title(r.change.title),link('See changes and intent →',route('env'))),
+ row(initial&&initial!==r&&link('Compare with '+initial.id,route('diff',{a:initial.id}),'btn'),link(`All ${runs.length} attempts`,route('history'),'btn'),link('Entry CSV','entries.csv'),link('Child CSV','subtests.csv'),link('Markdown','README.md')))));
 }
 function file(t,name,text){
- if(!t.id||/^\.{1,2}$|[\\/]/.test(t.id))return tag('路径无效');
+ if(!t.id||/^\.{1,2}$|[\\/]/.test(t.id))return tag('Invalid path');
  const a=link(text,'evidence/'+encodeURIComponent(t.id)+'/'+name);
  a.target='_blank';a.rel='noopener';return a;
 }
 const evidence=(t,l)=>Number.isSafeInteger(l)&&l>0?file(t,`lines/${Math.ceil(l/1000)}.html#L${l}`,'L'+l):'—';
 const detail=(id,t=r,idx=null)=>route('list',idx===null?{id}:{id,i:idx},t);
 const note=(t,id)=>get(t.change.explanation,id);
-const filters=[['','全部状态'],...states,['other','其他状态']];
+const filters=[['','All statuses'],...states,['other','Other statuses']];
 const matches=(s,x)=>!s||s===x||s==='other'&&!groups.includes(x);
 const cols=(cls,...x)=>div('grid label '+cls,x.map(y=>el('span','',y)));
 const reason=x=>div('muted text',x.reason||'—');
 function collectionTrack(c){
  const track=get(tracks,c)||[];
- if(!track.length)return box('没有调度过这个集合。');
+ if(!track.length)return box('No attempt selected this collection.');
  const out=div(''),counter=el('small'),modes=row(),controls=div('row between');
  const metric=(label,n)=>{
   const other=Object.entries(n).reduce((sum,[k,v])=>sum+(matches('other',k)?v:0),0);
@@ -259,101 +269,119 @@ function collectionTrack(c){
  const render=pt=>{
   const t=byId.get(pt.id),d=pt.delta,base=byId.get(pt.base);
   const compareLink=base?link(base.id+' → '+t.id,route('diff',{a:base.id,c},t)):link(t.id,route('list',{c},t));
-  const matched=(name,number,[x,y])=>div('muted',number?`共同${name} ${number} · `+
-   [...new Set(['PASS','FAIL','SKIP',...Object.keys(x),...Object.keys(y)])].map(k=>`${k} ${x[k]||0} → ${y[k]||0}`).join(' · '):`共同${name}：无可配对判决`);
-  const why=el('details','',el('summary','','修改与动机'),div('text','修改：',t.change.what),div('text','原因：',t.change.why),
-   d&&matched('入口',d.paired,d.matched_counts),d&&matched('子项',d.paired_subs,d.matched_sub_counts),
-   row(link('环境与配置',route('env',{},t)),file(t,'changes.txt','修改原文'),file(t,'serial.txt','本轮串口')));
+  const matched=(name,number,[x,y])=>div('muted',number?`Matched ${name}: ${number} · `+
+   [...new Set(['PASS','FAIL','SKIP',...Object.keys(x),...Object.keys(y)])].map(k=>`${k} ${x[k]||0} → ${y[k]||0}`).join(' · '):`No matched ${name} verdicts`);
+  const why=el('details','',el('summary','','Change and intent'),div('text','Change: ',t.change.what),div('text','Intent: ',t.change.why),
+   d&&matched('entries',d.paired,d.matched_counts),d&&matched('children',d.paired_subs,d.matched_sub_counts),
+   row(link('Environment and config',route('env',{},t)),file(t,'changes.txt','Original changes'),file(t,'serial.txt','Raw serial log')));
   const delta=div('round-delta');
-  if(!d)delta.append(base?'基线未调度本集合':'起始记录');
+  if(!d)delta.append(base?'Baseline did not select this collection':'First observation');
   else{
-   if(!pt.qualified)delta.append(tag('仅供观察 · 核对环境或完整性','SKIP'));
-   if(Object.keys(d.entries).length)delta.append(flips('入口',d.entries));
-   if(Object.keys(d.subs).length)delta.append(flips('子项',d.subs));
-   if(!changed(pt))delta.append(!d.paired&&!d.paired_subs?'无共同判决':d.differences?'无翻转 · 另有差异':'未见配对翻转');
-   delta.append(div('muted',`配对 ${d.paired} 入口 · ${d.paired_subs} 子项`));
+   if(!pt.qualified)delta.append(tag('Observation only · Check environment or completeness','SKIP'));
+   if(Object.keys(d.entries).length)delta.append(flips('Entries',d.entries));
+   if(Object.keys(d.subs).length)delta.append(flips('Children',d.subs));
+   if(!changed(pt))delta.append(!d.paired&&!d.paired_subs?'No shared verdicts':d.differences?'No flips · Other differences observed':'No matched verdict flips');
+   delta.append(div('muted',`Matched ${d.paired} entries · ${d.paired_subs} children`));
   }
   return div('grid round'+(t.id===r.id?' active':''),div('',compareLink,div('muted',`${scope(t)} · ${pt.scheduled} / ${pt.installed}`),
-   !t.complete&&tag('未闭合','FAIL'),t.id===r.id?tag('选中轮次','info'):link('查看本轮',route('list',{c},t),'muted')),
+   !t.complete&&tag('Incomplete','FAIL'),t.id===r.id?tag('Selected attempt','info'):link('Open attempt',route('list',{c},t),'muted')),
    div('',el('b','',t.change.title),div('muted',t.profile+' · '+t.at.slice(0,10)),why),
-   div('',metric('入口',pt.entries),metric('子项',pt.subs)),delta);
+   div('',metric('Entries',pt.entries),metric('Children',pt.subs)),delta);
  };
- const filters=[['all','全部轮次'],['flips','只看翻转'],['targeted','只看专项']];
+ const filters=[['all','All attempts'],['flips','Only verdict flips'],['targeted','Only targeted']];
  function drawTrack(mode='all',limit=12){
   const shown=track.filter(pt=>mode==='all'||(mode==='flips'?changed(pt):byId.get(pt.id).scope==='targeted'));
-  counter.textContent=`${shown.length} / ${track.length} 轮`;
+  counter.textContent=`${shown.length} / ${track.length} attempts`;
   modes.replaceChildren(...filters.map(([k,label])=>{const b=el('button','btn'+(mode===k?' chosen':''),label);b.onclick=()=>drawTrack(k);return b}));
   const rows=shown.length>limit?shown.slice(-limit):shown;
-  out.replaceChildren(cols('round','登记基线 → 本轮','修改与原因','本轮 P / F / S / 其他','共同范围内的变化'),...rows.map(render));
-  if(!rows.length)out.append(div('empty','没有符合条件的轮次。'));
-  if(shown.length>limit){const more=el('button','btn',`显示更早的 ${shown.length-limit} 轮`);more.onclick=()=>drawTrack(mode,limit+30);out.prepend(div('strip',more))}
+  out.replaceChildren(cols('round','Registered baseline → Attempt','Change and intent','Counts: PASS / FAIL / SKIP / Other','Changes in shared scope'),...rows.map(render));
+  if(!rows.length)out.append(div('empty','No matching attempts.'));
+  if(shown.length>limit){const more=el('button','btn',`Show ${shown.length-limit} earlier attempts`);more.onclick=()=>drawTrack(mode,limit+30);out.prepend(div('strip',more))}
  }
- controls.append(row(title('集合改进历史'),counter),modes);drawTrack();
- return div('box track',div('pad stack',controls,div('muted','按归档顺序 · 计划 / 安装。点击轮次箭头看本集合的逐项对照和原文。只比较共同判决，专项不回填全量。')),out);
+ controls.append(row(title('Collection history'),counter),modes);drawTrack();
+ return div('box track',div('pad stack',controls,div('muted','Archive order · Planned / Installed. Select an attempt link to see the collection comparison and source lines. Only shared verdicts are compared. Targeted runs do not backfill full runs.')),out);
 }
 function list(){
  const {c,id}=p;
  if(id)return entry(id);
  const pairs=Object.entries(r.entries).filter(([k])=>!c||c===collection(k));
- if(c)main.append(box(row(link('所有集合',route('home')),'/',title(c),link('查看全部入口 →',route('list')))));
+ if(c)main.append(box(row(link('All collections',route('home')),'/',title(c),link('View all entries →',route('list')))));
  if(c)main.append(collectionTrack(c));
  const skipped=r.installed.filter(k=>(!c||c===collection(k))&&!get(r.entries,k));
- if(skipped.length)main.append(box(el('details','',el('summary','',`已安装未调度 ${skipped.length} · 不计作 SKIP`),div('mono',skipped.join('\n')))));
- main.append(browse('测试入口',pairs,cols('test','入口名称','入口状态','原因与标记','判决行'),
- ([k,x])=>div('grid test',div('',link(k,detail(k),'mono'),div('muted',x.subs.length?distribution(x.subs):'没有可见子项判决')),
+ if(skipped.length)main.append(box(el('details','',el('summary','',`Installed but not selected: ${skipped.length} · Not counted as SKIP`),div('mono',skipped.join('\n')))));
+ main.append(browse('Test entries',pairs,cols('test','Entry name','Entry status','Diagnostic and flags','Verdict line'),
+ ([k,x])=>div('grid test',div('',link(k,detail(k),'mono'),div('muted',x.subs.length?distribution(x.subs):'No visible child verdicts')),
  row(badge(x.status)),div('',reason(x),x.flags.map(f=>tag(f))),evidence(r,x.line)),
  ([k,x],q,s)=>(s==='subFail'?x.subs.some(y=>y.status==='FAIL'):matches(s,x.status))&&(has(q,k,x.reason,...x.flags,note(r,k))||x.subs.some(y=>has(q,y.name,y.reason))),
- '搜索入口、子测试、原因或标记',[...filters,['subFail','含失败子测试']]));
+ 'Search entries, children, diagnostics or flags',[...filters,['subFail','With failing children']]));
+}
+const missing=new Set(['NO_RESULT','NOT_STARTED','CONFIG_UNMET']);
+function latestCase(id,child){
+ const t=recent.find(t=>t.planned.includes(id));
+ if(!t)return box('No archived attempt selected this entry.');
+ const parent=get(t.entries,id);
+ const candidates=child?.name&&parent?parent.subs.filter(x=>x.name===child.name):[];
+ const item=child?(candidates.length===1&&!parent.flags.includes('ambiguous_top')?candidates[0]:null):parent;
+ const seen=item&&item.line&&!missing.has(item.status)&&!item.flags?.includes('ambiguous_top');
+ const level=child?'Child verdict':'Entry verdict';
+ const rows=[el('tr','',el('th','',level),...tally(stats(seen?[item]:[])))];
+ if(!child)rows.push(el('tr','',el('th','','Observed children'),...tally(stats(parent?.subs||[]))));
+ return box(div('stack',title('Latest selected attempt'),row(link(t.id,route('home',{},t),'mono'),t.version,tag(scope(t),'info'),tag(t.complete?'Complete':'Incomplete',t.complete?'':'FAIL')),
+ el('table','matrix',el('thead','',el('tr','',el('th','','Level'),...labels.map(s=>el('th','number',s)))),el('tbody','',rows)),
+ !seen&&div('muted','No usable verdict for this case in the latest selected attempt. Earlier observations are not substituted.'),
+ !child&&!parent?.subs.length&&div('muted','No child verdicts were observed in this attempt.'),
+ row(seen&&evidence(t,item.line),file(t,'serial.txt',`Raw serial log for ${t.id}`))));
 }
 function entry(id){
  const x=get(r.entries,id),y=x&&get(x.subs,p.i),z=y||x;
- if(!x||p.i!=null&&(!/^\d+$/.test(p.i)||!y)){main.append(box('找不到这条记录。'));return}
- const sums=stats(x.subs);
- const crumbs=row(link('所有集合',route('home')),'/',link(collection(id),route('list',{c:collection(id)})),y&&'/',y&&link(id,detail(id),'mono'));
- main.append(box(div('stack',crumbs,row(title(el('code','',y?y.name||'未命名':id)),badge(z.status)),
- row(!y&&'起始行',!y&&evidence(r,x.start),'判决行',evidence(r,z.line),file(r,'serial.txt','串口原文 ↗'),link('本轮变更 →',route('env'))),
- z.reason&&div('text',z.reason),!y&&x.flags.length>0&&row(...x.flags.map(f=>tag(f))),
- !y&&x.subs.length>0&&row('子测试',...states.filter(k=>sums[k]).map(k=>link(tag(k+' '+sums[k],k),route('list',{id,s:k})))),
- note(r,id)&&div('muted text','入口注释 · 非因果证明：',note(r,id)))));
- for(const n of r.reviews.filter(n=>n.entry===id&&(y?n.sub===y.name:!n.sub)))main.append(box(div('stack',
-  row(title('事后归因'),tag(n.confidence,'info'),n.author,n.at),div('mono',n.sub||n.entry),div('text',n.reason),row('串口证据',...n.lines.map(l=>evidence(r,l))))));
- if(!y)main.append(browse('子测试',x.subs.map((sub,i)=>[sub,i]),cols('test','完整名称','状态','原因','判决行'),
- ([sub,i])=>div('grid test',link(sub.name||'未命名',detail(id,r,i),'mono'),row(badge(sub.status)),reason(sub),evidence(r,sub.line)),
- ([sub],q,s)=>matches(s,sub.status)&&has(q,sub.name,sub.reason),'搜索子测试名称或原因',filters));
+ if(!x||p.i!=null&&(!/^\d+$/.test(p.i)||!y)){main.append(box('Record not found.'));return}
  const duplicate=y&&x.subs.filter(s=>s.name===y.name).length>1;
- if(duplicate||y&&!y.name){main.append(div('warn','本轮子测试名称重复或为空，无法唯一匹配历史。'));return}
+ if(!y||(!duplicate&&y.name))main.append(latestCase(id,y));
+ const sums=stats(x.subs);
+ const crumbs=row(link('All collections',route('home')),'/',link(collection(id),route('list',{c:collection(id)})),y&&'/',y&&link(id,detail(id),'mono'));
+ main.append(box(div('stack',crumbs,row(title(el('code','',y?y.name||'Unnamed':id)),badge(z.status)),
+ row(!y&&'Start line',!y&&evidence(r,x.start),'Verdict line',evidence(r,z.line),file(r,'serial.txt','Raw serial log ↗'),link('Attempt changes →',route('env'))),
+ z.reason&&div('text',z.reason),!y&&x.flags.length>0&&row(...x.flags.map(f=>tag(f))),
+ !y&&x.subs.length>0&&row('Children',...states.filter(k=>sums[k]).map(k=>link(tag(k+' '+sums[k],k),route('list',{id,s:k})))),
+ note(r,id)&&div('muted text','Entry note · Not proof of causation: ',note(r,id)))));
+ for(const n of r.reviews.filter(n=>n.entry===id&&(y?n.sub===y.name:!n.sub)))main.append(box(div('stack',
+  row(title('Post-run review'),tag(n.confidence,'info'),n.author,n.at),div('mono',n.sub||n.entry),div('text',n.reason),row('Serial evidence',...n.lines.map(l=>evidence(r,l))))));
+ if(!y)main.append(browse('Children',x.subs.map((sub,i)=>[sub,i]),cols('test','Full name','Status','Diagnostic','Verdict line'),
+ ([sub,i])=>div('grid test',link(sub.name||'Unnamed',detail(id,r,i),'mono'),row(badge(sub.status)),reason(sub),evidence(r,sub.line)),
+ ([sub],q,s)=>matches(s,sub.status)&&has(q,sub.name,sub.reason),'Search by child name or diagnostic',filters));
+ if(duplicate||y&&!y.name){main.append(div('warn','This child name is duplicated or missing. Its history cannot be matched uniquely.'));return}
  const historyRows=recent.map(t=>{
   const e=get(t.entries,id),a=y&&e?e.subs.filter(s=>s.name===y.name):[];
   const ambiguous=y&&(!y.name||a.length>1),item=y?(!ambiguous&&a[0]):e;
-  return div('grid hist',div('',item?link(t.id,detail(id,t,y?e.subs.indexOf(item):null),'mono'):t.id,div('muted',scope(t),!t.complete&&' · 不完整')),
-  row(ambiguous?tag('无法唯一匹配'):item?badge(item.status):tag(e?'未见该子项':t.installed.includes(id)?'未调度':'未安装')),div('text',note(t,id)||t.change.title,!y&&e&&div('muted',distribution(e.subs))),item?evidence(t,item.line):'—');
+  return div('grid hist',div('',item?link(t.id,detail(id,t,y?e.subs.indexOf(item):null),'mono'):t.id,div('muted',scope(t),!t.complete&&' · Incomplete')),
+  row(ambiguous?tag('Ambiguous match'):item?badge(item.status):tag(e?'Child not observed':t.installed.includes(id)?'Not selected':'Not installed')),div('text',note(t,id)||t.change.title,!y&&e&&div('muted',distribution(e.subs))),item?evidence(t,item.line):'—');
  });
- main.append(div('box',div('pad row',title(y?'同名子测试历史':'入口历史'),el('small','','新 → 旧 · 无记录不等于跳过')),
- cols('hist','轮次','状态','入口注释或轮次标题','判决行'),historyRows));
+ main.append(div('box',div('pad row',title(y?'Child history by name':'Entry history'),el('small','','Newest first · No record does not mean skipped')),
+ cols('hist','Attempt','Status','Entry note or attempt title','Verdict line'),historyRows));
 }
 function timeline(){
- main.append(browse('轮次历史',recent,cols('hist','轮次 · 新 → 旧','入口分布','变更与环境','操作'),t=>{
-  const n=stats(Object.values(t.entries));
-  return div('grid hist',div('',link(t.id,route('home',{},t),'mono'),div('muted',t.at),row(tag(t.id===current?'当前全量':scope(t),'info'),!t.complete&&tag('不完整','FAIL'))),
-  div('',el('small','','P / F / S / 其他'),div('',groups.map(k=>n[k]).join(' / ')),bar(n)),div('',link(t.change.title||'变更详情',route('env',{},t)),div('muted',[t.platform,t.version,t.profile].join(' · '))),
-  link('对比 →',route('diff',{},t)));
+ main.append(browse('Attempts',recent,cols('hist','Attempt · Newest first','Entry pass rate','Change and environment','Action'),t=>{
+  const a=attempts[t.id];
+  return div('grid hist',div('',link(t.id,route('home',{},t),'mono'),div('muted',t.at),row(tag(scope(t),'info'),(!a.complete||a.missing>0)&&tag('Incomplete','FAIL'))),
+  div('',passRate(t),div('muted',`${a.counts.PASS||0} / ${a.denominator} planned · ${a.missing} missing`)),div('',link(t.change.title||'Change details',route('env',{},t)),div('muted',[t.platform,t.version,t.profile].join(' · '))),
+  link('Compare →',route('diff',{},t)));
  },(t,q,s)=>(!s||s===t.scope||s==='partial'&&!t.complete)&&has(q,t.id,t.at,t.platform,t.version,t.profile,t.change.title,t.change.what,t.change.why),
- '搜索轮次、平台、版本或变更',[['','全部轮次'],['full','全量'],['targeted','专项'],['partial','不完整']]));
+ 'Search attempts, platforms, versions or changes',[['','All attempts'],['full','Full'],['targeted','Targeted only'],['partial','Incomplete']]));
 }
 function change(t){
  const c=t.change,base=byId.get(t.base);
- return div('stack',row(title(c.title||'变更记录'),tag(c.kind),link(t.id,route('env',{},t))),
- div('text','改动：',c.what||'未填写'),div('text','目的：',c.why||'未填写'),
- row('记录基线：',base?link(base.id,route('diff',{a:base.id},t)):t.base||'未指定',el('small','','注释仅描述意图，不证明因果。')));
+ return div('stack',row(title(c.title||'Change record'),tag(c.kind),link(t.id,route('env',{},t))),
+ div('text','Change: ',c.what||'Not recorded'),div('text','Intent: ',c.why||'Not recorded'),
+ row('Registered baseline: ',base?link(base.id,route('diff',{a:base.id},t)):t.base||'Not specified',el('small','','Notes describe intent, not causation.')));
 }
 function env(){
  const c=r.change,ids=[...new Set([...c.targets,...Object.keys(c.explanation)])];
- main.append(box(div('stack',row(title('原始证据'),...['serial','config','manifest','changes'].map(k=>file(r,k+'.txt',k+'.txt ↗'))))),
- box(div('stack',change(r),...ids.map(k=>div('text',get(r.entries,k)?link(k,detail(k),'mono'):k,'　',note(r,k))),
- title('配置要求与理由'),...Object.entries(r.requires||{}).map(([k,val])=>div('text',el('code','',k+'='+val),' · ',r.config_reasons[k])),
- title('相对记录基线的配置差异'),div('mono',r.config_diff.map(d=>d+' · '+(get(r.config_reasons||{},d.split(':')[0])||'未说明')).join('\n')||'没有差异记录'))),
- browse('环境参数',Object.entries(r.env).map(([k,x])=>[k,typeof x==='string'?x:JSON.stringify(x)]),cols('kv','参数','取值'),
- ([k,x])=>div('grid kv mono',el('strong','',k),el('span','',x)),(pair,q)=>has(q,...pair),'搜索参数名或取值'));
+ main.append(box(div('stack',row(title('Raw evidence'),...['serial','config','manifest','changes'].map(k=>file(r,k+'.txt',k+'.txt ↗'))))),
+ box(div('stack',change(r),...ids.map(k=>div('text',get(r.entries,k)?link(k,detail(k),'mono'):k,' · ',note(r,k))),
+ title('Configuration requirements and rationale'),...Object.entries(r.requires||{}).map(([k,val])=>div('text',el('code','',k+'='+val),' · ',r.config_reasons[k])),
+ title('Configuration differences from the registered baseline'),div('mono',r.config_diff.map(d=>d+' · '+(get(r.config_reasons||{},d.split(':')[0])||'Not explained')).join('\n')||'No differences recorded'))),
+ browse('Environment parameters',Object.entries(r.env).map(([k,x])=>[k,typeof x==='string'?x:JSON.stringify(x)]),cols('kv','Parameter','Value'),
+ ([k,x])=>div('grid kv mono',el('strong','',k),el('span','',x)),(pair,q)=>has(q,...pair),'Search parameter names or values'));
 }
 // A missing observation is not a status change. Never pair by TAP order.
 function indexSubs(e){
@@ -373,7 +401,7 @@ function compare(a,b){
   const left=indexSubs(x),right=indexSubs(y);
   for(const name of new Set([...left.keys(),...right.keys()])){
    const from=left.get(name),to=right.get(name);
-   if(from===null||to===null){excluded.push(`${id} / ${name||'未命名'}`);continue}
+   if(from===null||to===null){excluded.push(`${id} / ${name||'Unnamed'}`);continue}
    if(from&&to&&from.status===to.status&&from.reason!==to.reason)rows.push({id,name,x:from,y:to,type:'diagnostic'});
    if(from?.status!==to?.status)rows.push({id,name,x:from,y:to,type:!from||!to?'subOnly':same?'masked':'sub'});
   }
@@ -387,29 +415,29 @@ function environmentDiff(a,b){
  const lines=[];
  for(const k of keys){
   const left=JSON.stringify(get(before,k)),right=JSON.stringify(get(after,k));
-  if(left!==right)lines.push(div('grid delta mono',el('b','',k),div('',left??'无记录'),div('',right??'无记录')));
+  if(left!==right)lines.push(div('grid delta mono',el('b','',k),div('',left??'No record'),div('',right??'No record')));
  }
- return el('details','',el('summary','',`环境差异 ${lines.length} · 按记录值比较`),cols('delta','参数','A','B'),lines);
+ return el('details','',el('summary','',`Environment differences: ${lines.length} · Recorded values`),cols('delta','Parameter','A','B'),lines);
 }
 function diff(){
- if(runs.length<2){main.append(box('至少需要两轮记录才能对比。'));return}
+ if(runs.length<2){main.append(box('At least two attempts are needed for comparison.'));return}
  const c=p.c;
  const path=(x,y)=>route('diff',{a:x.id,...(c?{c}:{})},y);
  const local=t=>c?{...t,entries:Object.fromEntries(Object.entries(t.entries).filter(([k])=>collection(k)===c))}:t;
- if(c)main.append(box(row(title('仅比较 '+c),link('返回集合历史',route('list',{c})),link('查看所有集合',route('diff',p.a?{a:p.a}:{})))));
+ if(c)main.append(box(row(title('Compare '+c+' only'),link('Back to collection history',route('list',{c})),link('Compare all collections',route('diff',p.a?{a:p.a}:{})))));
  const a=byId.get(p.a)||byId.get(r.base)||runs[runs.indexOf(r)-1]||recent[0];
  p.a=a.id;
- main.append(box(div('stack',row(title('A'),choose('对照轮次',a,k=>location.hash=path(byId.get(k),r)),title('→ B'),
- choose('目标轮次',r,k=>location.hash=path(a,byId.get(k))),link('交换 A / B',path(r,a),'btn')))));
- if(a===r){main.append(div('warn','请选择两个不同的轮次。'));return}
+ main.append(box(div('stack',row(title('A'),choose('Baseline attempt',a,k=>location.hash=path(byId.get(k),r)),title('→ B'),
+ choose('Target attempt',r,k=>location.hash=path(a,byId.get(k))),link('Swap A / B',path(r,a),'btn')))));
+ if(a===r){main.append(div('warn','Choose two different attempts.'));return}
  const before=local(a),after=local(r);
- if(c&&(!Object.keys(before.entries).length||!Object.keys(after.entries).length))main.append(div('warn','一侧未调度本集合，不判定改善或退化。'));
+ if(c&&(!Object.keys(before.entries).length||!Object.keys(after.entries).length))main.append(div('warn','One attempt did not select this collection. Do not infer improvement or regression.'));
  const {rows,excluded}=compare(before,after);
  const count=t=>rows.filter(x=>x.type===t).length,masked=count('masked');
- const side=(t,o,id)=>o?div('stack',row(link(badge(o.status),detail(id,t,o.i)),evidence(t,o.line)),o.reason&&reason(o)):'无记录';
- const types={flags:'覆盖标记变化',missing:'缺判决',diagnostic:'诊断改变',entry:'入口翻转',sub:'子测试翻转',masked:'子测试翻转 · 入口不变',entryOnly:'单侧入口',subOnly:'单侧子测试'};
+ const side=(t,o,id)=>o?div('stack',row(link(badge(o.status),detail(id,t,o.i)),evidence(t,o.line)),o.reason&&reason(o)):'No record';
+ const types={flags:'Coverage flags changed',missing:'Missing verdict',diagnostic:'Diagnostic changed',entry:'Entry verdict flip',sub:'Child verdict flip',masked:'Child verdict flip · Entry unchanged',entryOnly:'One-sided entry',subOnly:'One-sided child'};
  const flips={};for(const d of rows.filter(d=>['sub','masked'].includes(d.type))){const key=d.x.status+'→'+d.y.status;flips[key]=(flips[key]||0)+1}
- const trend=t=>div('stack',div('',t.id+' · '+distribution(Object.values(t.entries))),div('muted','可见子项 · '+distribution(Object.values(t.entries).flatMap(x=>x.subs))));
+ const trend=t=>div('stack',div('',t.id+' · '+distribution(Object.values(t.entries))),div('muted','Observed children · '+distribution(Object.values(t.entries).flatMap(x=>x.subs))));
  const match=(d,q,s)=>(!s||s==='pending'&&d.pending||d.type===s||s==='sub'&&d.type==='masked')&&has(q,d.id,d.name,d.x?.status,d.y?.status,d.x?.reason,d.y?.reason,note(r,d.id));
  const flipsOnly=rows.filter(d=>['entry','sub','masked'].includes(d.type));
  if(r.base===a.id){
@@ -418,44 +446,44 @@ function diff(){
   }
  }
  const render=d=>div('grid delta',div('stack',row(tag(types[d.type],d.type==='masked'?'info':''),link(d.id,detail(d.id,get(r.entries,d.id)?r:a),'mono')),
- d.pending!=null&&tag(d.pending?'待补证':'已引用',d.pending?'SKIP':'info'),d.name&&div('mono',d.name),d.type==='flags'&&div('mono',(d.x.flags.join(', ')||'—')+' → '+(d.y.flags.join(', ')||'—')),note(r,d.id)&&div('muted text','B 注释：',note(r,d.id))),side(a,d.x,d.id),side(r,d.y,d.id));
- main.append(div('box pad stack',div('pair',div('stack',row(link(`A · ${a.id}`,route('env',{},a)),tag(scope(a),'info'),!a.complete&&tag('不完整','FAIL')),
+ d.pending!=null&&tag(d.pending?'Needs evidence':'Cited',d.pending?'SKIP':'info'),d.name&&div('mono',d.name),d.type==='flags'&&div('mono',(d.x.flags.join(', ')||'—')+' → '+(d.y.flags.join(', ')||'—')),note(r,d.id)&&div('muted text','B note: ',note(r,d.id))),side(a,d.x,d.id),side(r,d.y,d.id));
+ main.append(div('box pad stack',div('pair',div('stack',row(link(`A · ${a.id}`,route('env',{},a)),tag(scope(a),'info'),!a.complete&&tag('Incomplete','FAIL')),
  div('muted',[a.at,a.platform,a.version,a.profile].join(' · ')),div('',a.change.title),
  ...[...a.issues,...a.caveats].map(x=>div('muted',x)),environmentDiff(a,r)),change(r)),
- r.base!==a.id&&div('warn','B 的变更记录不是以 A 为基线，不能当作两轮间的全部改动。')),
- box(div('stack',div('pair',trend(before),trend(after)),div('muted','以上为各自范围，非同口径增量。以下只数配对翻转。'),
+ r.base!==a.id&&div('warn','The change record for B does not use A as its baseline and does not describe every change between these attempts.')),
+ box(div('stack',div('pair',trend(before),trend(after)),div('muted','The counts above use each attempt’s scope. Only matched verdicts are counted as flips below.'),
  row(...Object.entries(flips).map(([k,v])=>tag(k+' '+v,'info'))),
- (a.env.tests!==r.env.tests||a.platform!==r.platform||a.profile!==r.profile)&&div('warn','平台、配置组或测试包不同，不能直接判定内核修复。'))),
- div('box pad stack',row(title(`入口翻转 ${count('entry')}`),title(`子测试翻转 ${count('sub')+masked}`),tag(`其中入口不变 ${masked}`,'info'),
- a.id===r.base&&tag(`翻转待补证 ${flipsOnly.filter(d=>d.pending).length}`),tag(`单侧入口 ${count('entryOnly')}`),tag(`单侧子测试 ${count('subOnly')}`)),
- div('muted','单侧记录不计入翻转。只在共有入口内按完整名称配对子测试。重复或空名称已排除 ',excluded.length,' 组。'),
- excluded.length>0&&el('details','',el('summary','','查看未配对名称'),div('mono',excluded.join('\n')))),
- browse('状态差异',rows,cols('delta','入口 / 子测试','A · '+a.id,'B · '+r.id),render,match,'搜索名称、状态或原因',
- [['','所有差异'],...(a.id===r.base?[['pending','翻转待补证']]:[]),['entry','入口翻转'],['sub','子测试翻转'],['masked','仅入口不变的翻转'],['entryOnly','单侧入口'],['subOnly','单侧子测试'],['missing','缺判决'],['diagnostic','诊断改变'],['flags','覆盖标记变化']]));
+ (a.env.tests!==r.env.tests||a.platform!==r.platform||a.profile!==r.profile)&&div('warn','The platform, profile or test package differs. Verdict differences do not establish a kernel fix.'))),
+ div('box pad stack',row(title(`Entry flips: ${count('entry')}`),title(`Child flips: ${count('sub')+masked}`),tag(`Entry unchanged: ${masked}`,'info'),
+ a.id===r.base&&tag(`Flips needing evidence: ${flipsOnly.filter(d=>d.pending).length}`),tag(`One-sided entries: ${count('entryOnly')}`),tag(`One-sided children: ${count('subOnly')}`)),
+ div('muted','One-sided records are not flips. Children are matched by full name within shared entries. Groups excluded for duplicate or missing names: ',excluded.length,'.'),
+ excluded.length>0&&el('details','',el('summary','','See unmatched names'),div('mono',excluded.join('\n')))),
+ browse('Verdict differences',rows,cols('delta','Entry / Child','A · '+a.id,'B · '+r.id),render,match,'Search names, statuses or diagnostics',
+ [['','All differences'],...(a.id===r.base?[['pending','Flips needing evidence']]:[]),['entry','Entry verdict flips'],['sub','Child verdict flips'],['masked','Flips with entry unchanged'],['entryOnly','One-sided entries'],['subOnly','One-sided children'],['missing','Missing verdict'],['diagnostic','Diagnostic changed'],['flags','Coverage flags changed']]));
 }
 function draw(){
  const {v:view,r:id,...args}=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
  p=args;v=get(tabs,view)?view:'home';r=byId.get(id)??byId.get(current)??recent[0];
  main.replaceChildren();nav.replaceChildren();
- if(!r){main.append(box('暂无测试轮次。'));return}
+ if(!r){main.append(box('No test attempts recorded.'));return}
  for(const [k,label] of Object.entries(tabs)){
   const a=link(label,k==='home'?'#v=home':route(k));if(v===k)a.setAttribute('aria-current','page');nav.append(a);
  }
  document.title=`${tabs[v]} · ${r.id} · kselftest`;
- if(id&&!byId.has(id))main.append(div('warn','未找到指定轮次，已切换至 '+r.id));
- if(!byId.has(current))main.append(div('warn','暂无合格全量轮次。下方仅展示所选记录。'));
- const currentLink=current!==r.id&&byId.has(current)?link('回到当前全量',route('home',{},byId.get(current)),'btn'):null;
+ if(id&&!byId.has(id))main.append(div('warn','Attempt not found. Showing '+r.id+'.'));
+ if(!byId.has(current))main.append(div('warn','No complete full attempt on the default profile. Showing the selected attempt.'));
+ const currentLink=current!==r.id&&byId.has(current)?link('Return to the current full run',route('home',{},byId.get(current)),'btn'):null;
  const homeView=v==='home';
  const stamp=r.at.replace(/\.\d+(?=Z|[+-])/, '').replace('T',' ').replace(/(?:Z|\+00:00)$/,' UTC');
- const heading=homeView?el('h1','',current===r.id?'当前测试总览':'本轮测试总览'):el('h1','mono',r.id);
- main.append(div('row head',heading,homeView&&el('strong','mono',r.version),tag(current===r.id?'当前全量':scope(r),'info'),
- (!homeView||!r.complete)&&tag(r.complete?'入口闭合':'不完整',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('切换轮次',r,k=>location.hash=route(v,v==='list'&&p.c?{c:p.c}:{},byId.get(k)))),
- div('muted',[r.platform,homeView?r.id:r.version,r.profile,homeView?stamp:r.at].join('　/　')));
- const notes=[r.scope==='targeted'?'专项结果独立展示，不回填全量统计。':'',...r.issues,...r.caveats].filter(Boolean);
+ const heading=homeView?el('h1','',current===r.id?'Current test overview':'Attempt overview'):el('h1','mono',r.id);
+ main.append(div('row head',heading,homeView&&el('strong','mono',r.version),tag(current===r.id?'Current full run':scope(r),'info'),
+ (!homeView||!r.complete)&&tag(r.complete?'Complete':'Incomplete',r.complete?'':'FAIL'),div('fill'),currentLink,v!=='diff'&&choose('Select attempt',r,k=>location.hash=route(v,v==='list'&&p.c?{c:p.c}:{},byId.get(k)))),
+ div('muted',[r.platform,homeView?r.id:r.version,r.profile,homeView?stamp:r.at].join(' / ')));
+ const notes=[r.scope==='targeted'?'Targeted results are shown separately and do not backfill full-run counts.':'',...r.issues,...r.caveats].filter(Boolean);
  if(notes.length&&(!homeView||!r.complete||r.scope==='targeted'))main.append(div('warn',notes.join('\n')));
  ({home,list,history:timeline,env,diff})[v]();
  if(homeView&&r.complete&&r.scope!=='targeted'&&notes.length)main.append(div('warn',notes.join('\n')));
- main.append(el('footer','','kselftest　/　离线快照 · 归档 '+head.slice(0,12)+' · 解析器 '+processor['serial.py'].slice(0,12)));
+ main.append(el('footer','','kselftest / Offline snapshot · Archive '+head.slice(0,12)+' · Parser '+processor['serial.py'].slice(0,12)));
 }
 window.onhashchange=()=>{draw();scrollTo(0,0)};draw();
 </script>

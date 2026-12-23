@@ -119,7 +119,7 @@ def run(root: Path, path: Path, command: list[str], timeout: int) -> dict:
     m.setdefault("ramdisk_method", "prebuilt")
     m.setdefault(
         "change",
-        {"kind": "attempt", "title": m["id"], "what": "未记录", "why": "未记录"},
+        {"kind": "attempt", "title": m["id"], "what": "Not recorded", "why": "Not recorded"},
     )
     store.validate(m)
     with store.staging(root, m) as stage:

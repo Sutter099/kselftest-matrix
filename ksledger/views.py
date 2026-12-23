@@ -1,38 +1,38 @@
 """Static audit pages. No client-side statistics or external resources."""
 
 import shutil
-from collections import defaultdict
+from collections import Counter, defaultdict
 from html import escape
 from pathlib import Path
 
 from . import store
-from .campaign import identity, lookup
-from .report import key
+from .campaign import MISSING, identity, lookup
+from .report import INPUT_CHANGES, key
 
 LABELS = {
-    "recovered": "非跳过转 PASS",
+    "recovered": "Non-SKIP to PASS",
     "coverage": "SKIP → PASS",
-    "regression_candidate": "回归候选",
+    "regression_candidate": "Possible regression",
     "lost_coverage": "PASS → SKIP",
-    "now_skipped": "转为跳过",
-    "newly_exercised": "从跳过转出",
-    "unchanged": "不变",
-    "changed": "其他变化",
-    "scope": "范围不同",
-    "ambiguous": "路径不唯一",
-    "unobserved": "缺少判决",
-    "reason_changed": "原因变化",
-    "flags_changed": "覆盖标记变化",
-    "definition_changed": "测试层级变化",
-    "targeted": "局部",
-    "coverage_gap": "覆盖不全",
-    "inventory_changed": "清单变化",
-    "test_definition": "测试包变化",
-    "before_baseline": "基线之前",
-    "platform": "平台不同",
-    "profile": "口径不同",
-    "incomplete": "证据未闭合",
-    "possible_rename_unpaired": "存在一侧消失、另一侧新增的路径，可能改名，未配对",
+    "now_skipped": "Now skipped",
+    "newly_exercised": "No longer skipped",
+    "unchanged": "Unchanged",
+    "changed": "Other change",
+    "scope": "Different scope",
+    "ambiguous": "Ambiguous path",
+    "unobserved": "Missing verdict",
+    "reason_changed": "Different diagnostic",
+    "flags_changed": "Coverage flags changed",
+    "definition_changed": "Test level changed",
+    "targeted": "Targeted",
+    "coverage_gap": "Missing entry coverage",
+    "inventory_changed": "Inventory changed",
+    "test_definition": "Test package changed",
+    "before_baseline": "Before baseline",
+    "platform": "Different platform",
+    "profile": "Different profile",
+    "incomplete": "Incomplete evidence",
+    "possible_rename_unpaired": "Paths disappeared on one side and appeared on the other; possible renames were not paired",
 }
 
 
@@ -67,19 +67,17 @@ def details(title, body):
 
 
 def page(site, file, title, body):
-    nav = '<header><nav><b>RISC-V\u3000/\u3000kselftest</b><a href="index.html">总览</a><a href="runs.html">修改记录</a><a href="tests.html">Test 索引</a><a href="overview.json">概览 JSON</a></nav></header>'
+    nav = '<header><nav><b>kselftest</b><a href="index.html">Overview</a><a href="runs.html">Attempts</a><a href="tests.html">Test index</a><a href="overview.json">Overview JSON</a></nav></header>'
     title = escape(title)
     (site / file).write_text(
-        f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · ksledger</title><link rel="stylesheet" href="history.css">{nav}<main><h1>{title}</h1>{body}<footer>本次修改后观察到的变化不代表因果。判决来自归档串口；未观测不等于跳过。</footer></main></html>',
+        f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · ksledger</title><link rel="stylesheet" href="history.css">{nav}<main><h1>{title}</h1>{body}<footer>Observed changes do not establish causation. Verdicts come from archived serial output; unobserved does not mean skipped.</footer></main></html>',
         encoding="utf8",
     )
 
 
 def chart(o):
     ids = o["trend"]
-    total = o["denominator"]
     width = max(660, len(ids) * 124)
-    points = []
     anchors = []
     grid = []
     for percent in (0, 50, 100):
@@ -88,31 +86,48 @@ def chart(o):
             f'<text x="0" y="{y + 5}">{percent}%</text><path stroke="#dae6ed" d="M48 {y} H{width}"/>'
         )
     for n, rid in enumerate(ids):
-        count = o["runs"][rid]["counts"].get("PASS", 0)
+        attempt = o["runs"][rid]
+        rate, total = attempt["pass_rate"], attempt["denominator"]
+        count = attempt["counts"].get("PASS", 0)
         x = round(104 + (width - 188) * n / max(1, len(ids) - 1), 2) if len(ids) > 1 else width // 2
-        y = round(133 - 100 * count / total, 2)
-        points.append(f"{x},{y}")
+        y = round(133 - rate, 2) if rate is not None else 157
+        color = "#6746a1" if attempt["scope"] == "targeted" else "#007861"
+        fill = "white" if incomplete(attempt) else color
+        if attempt["scope"] == "targeted":
+            marker = f'<path d="M{x} {y - 6} l6 6 -6 6 -6 -6 z" fill="{fill}" stroke="{color}" stroke-width="2"/>'
+        else:
+            marker = f'<circle cx="{x}" cy="{y}" r="6" fill="{fill}" stroke="{color}" stroke-width="2"/>'
+        value = f"{count}/{total}" if rate is not None else "N/A"
+        title = f"{rid} · {attempt['version']} · {attempt['scope'].title()} · {evidence_state(attempt)} · {value}"
         label = rid if len(rid) < 15 else rid[:12] + "…"
         anchors.append(
-            f'<a href="run-{rid}.html"><title>{rid} · PASS {count}/{total}</title><g text-anchor="middle"><circle cx="{x}" cy="{y}" r="6" stroke="white" stroke-width="2" fill="#007861"/><text x="{x}" y="{round(y - 11, 2)}">{count}/{total}</text><text x="{x}" y="157" fill="#006686">{label}</text></g></a>'
+            f'<a href="run-{rid}.html"><title>{escape(title)}</title><g text-anchor="middle">{marker}<text x="{x}" y="{round(y - 10, 2)}">{value}</text><text x="{x}" y="182" fill="#006686">{label}</text></g></a>'
         )
-    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 168" style="min-width:{max(320, len(ids) * 100)}px" aria-label="固定测试集通过率">{"".join(grid)}<polyline points="{" ".join(points)}" fill="none" stroke="#008370" stroke-width="3"/>{"".join(anchors)}</svg>'
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 190" style="min-width:{max(320, len(ids) * 100)}px" role="group" aria-label="Pass rate by attempt">{"".join(grid)}{"".join(anchors)}</svg>'
 
 
-def counts(numbers):
-    return " ".join(
-        f'<i class="{s}">{s} {numbers.get(s, 0)}</i>'
-        for s in dict.fromkeys(["PASS", "FAIL", "SKIP", *numbers])
-    )
+
+
+def tally_headers(distributions):
+    return ["PASS", "FAIL", "SKIP", *sorted(set().union(*distributions) - {"PASS", "FAIL", "SKIP"})]
+
+
+def tally_cells(numbers, headers):
+    return [f'<i class="{s}">{numbers.get(s, 0)}</i>' for s in headers]
+
+
+def evidence_link(item):
+    if e := item["evidence"]:
+        folder = e["file"].rsplit("/", 1)[0]
+        n = e["end"]
+        return link(f"{folder}/lines/{(n - 1) // 1000 + 1}.html#L{n}", f"L{n}")
+    return ""
 
 
 def status(item):
     s = item["status"]
-    text = f'<i class="{s}">{s}</i>'
-    if e := item["evidence"]:
-        folder = e["file"].rsplit("/", 1)[0]
-        n = e["end"]
-        text += link(f"{folder}/lines/{(n - 1) // 1000 + 1}.html#L{n}", f"L{n}")
+    evidence = evidence_link(item)
+    text = f'<i class="{s}">{s}</i>' + evidence
     if item["reason"]:
         text += "<small>" + escape(item["reason"]) + "</small>"
     for obs in item.get("observations", []):
@@ -122,78 +137,96 @@ def status(item):
     return text
 
 
+def incomplete(point):
+    return not point["complete"] or point["missing"] > 0
+
+
+def evidence_state(point):
+    label = "Incomplete" if incomplete(point) else "Complete"
+    if not point["observed"]:
+        label += " · No entry verdicts"
+    return label
+
+
+def scope_label(point):
+    if point["scope"] == "full":
+        return "Full"
+    requested = point["requested"]
+    return "Targeted only · " + escape(requested if isinstance(requested, str) else ", ".join(requested))
+
+
 def overview(site, o, runs):
-    a, b, last = o["baseline"], o["latest_comparable"], o["latest_attempt"]
+    audit = o["fixed_baseline"]
+    a, b = audit["baseline"], audit["latest_comparable"]
     points = o["runs"]
-
-    def score(k):
-        return f"{points[k]['counts'].get('PASS', 0)}/{o['denominator']}"
-
-    def scope(k):
-        p = points[k]
-        name = p["requested"]
-        return (
-            "全量"
-            if p["scope"] == "full"
-            else "局部 · " + escape(name if isinstance(name, str) else ", ".join(name))
-        )
-
-    def summary(kind):
-        return len(o["summary"].get(kind, []))
-
     svg = chart(o)
     (site / "trend.svg").write_text(svg, encoding="utf8")
-    body = f'<div class="row"><span>{escape(o["platform"])} · {escape(o["profile"])}　基线 {run_link(a)} → 最新可比 {run_link(b)} · {escape(runs[b]["version"])}</span><span>最新尝试 {run_link(last)}　{scope(last)}　{points[last]["execution_status"]}</span></div>'
-    body += f'<section><div class="row"><strong>PASS　{score(a)} → {score(b)}</strong><b>{o["delta_pp"]:+.2f} 个百分点</b><span>非跳过转 PASS {summary("recovered")}　SKIP → PASS {summary("coverage")}　回归候选 {summary("regression_candidate")}　PASS → SKIP {summary("lost_coverage")}　缺失 {points[b]["missing"]}</span></div>'
-    body += f'<div class="plot">{svg}</div><p class="muted">分母固定为基线安装清单的 {o["denominator"]} 个注册入口，含 SKIP 和缺失，不叠加子项。仅连接同平台、同口径、同测试包且入口完整的全量轮次。横轴为归档顺序。</p>'
-    if a != b:
-        body += link(f"run-{b}.html#vs-{a}", "查看基线对比 →")
-    body += "</section>"
-    if runs[b].get("notice"):
-        body += '<p class="muted">' + escape(runs[b]["notice"]) + "</p>"
-    body += f"<h2>当前 Collection · {run_link(b)}</h2>"
-    body += table(
-        ["序号", "类别名称", "入口统计", "详情"],
-        [
-            (i, escape(name), counts(g["counts"]), link(collection(name), "详情 →"))
-            for i, (name, g) in enumerate(o["collections"].items(), 1)
-        ],
-    )
 
     def row(k):
         p = points[k]
+        rate = p["pass_rate"]
         return [
             run_link(k),
+            escape(p["version"]),
             escape(runs[k]["change"]["title"]),
-            scope(k),
-            p["execution_status"],
+            scope_label(p),
+            escape(p["platform"]) + " · " + escape(p["profile"]),
+            evidence_state(p) + "<small>" + escape(p["execution_status"]) + "</small>",
+            p["counts"].get("PASS", 0),
+            p["denominator"],
+            p["installed"],
             p["missing"],
-            labels(p["excluded"]) or "主趋势",
+            " · ".join(INPUT_CHANGES[x] for x in p["changes_since_previous"]) or "—",
+            f"{rate:.2f}%" if rate is not None else "N/A",
         ]
 
-    excluded = [row(k) for k in reversed(points) if points[k]["excluded"]]
-    pending = [(run_link(k), case_link(c)) for k, p in points.items() for c in p["pending"]]
+    headers = ["Attempt", "Version", "Change", "Scope", "Platform / Profile", "Evidence", "PASS", "Planned", "Installed", "Missing", "Input changes from prior attempt", "Pass rate"]
+    body = f'<p>Latest attempt: {run_link(o["latest_attempt"])}</p><section><div class="plot">{svg}</div>'
+    body += '<p class="muted">Every archived attempt appears in archive order. The rate is observed PASS divided by the attempt’s planned entry total (all installed entries for a full run, only the selected entries for a targeted run). Missing verdicts stay in the denominator. N/A means no usable entry verdicts. Child verdicts are not added.</p>'
+    body += '<p class="muted">Circles: full runs. Diamonds: targeted runs. Open markers: incomplete evidence. Targeted rates are not full-suite results. Rates are descriptive, not like-for-like comparisons across different setups or inventories.</p></section>'
+    body += table(headers, [row(k) for k in o["trend"]])
+    latest = o["latest_complete_full"]
+    if runs[latest].get("notice"):
+        body += '<p class="muted">' + escape(runs[latest]["notice"]) + "</p>"
+    body += f"<h2>Collections in the latest complete full run · {run_link(latest)}</h2>"
+    collections = o["collections"]
+    states = tally_headers(g["counts"] for g in collections.values())
+    body += table(
+        ["#", "Collection", *states, "Details"],
+        [
+            (i, escape(name), *tally_cells(g["counts"], states), link(collection(name), "Open →"))
+            for i, (name, g) in enumerate(collections.items(), 1)
+        ],
+    )
+    body += "<h2>Fixed-baseline audit</h2>"
+    total = audit["denominator"]
+    before, after = (audit["runs"][rid]["counts"].get("PASS", 0) for rid in (a, b))
+    body += f'<p>Baseline {run_link(a)} → latest comparable {run_link(b)} · PASS {before}/{total} → {after}/{total} ({audit["delta_pp"]:+.2f} percentage points)</p>'
+    body += '<p class="muted">This secondary audit uses only complete full attempts matching the baseline platform, profile, test package and installed inventory.</p>'
+    if a != b:
+        body += "<p>" + link(f"run-{b}.html#vs-{a}", "View baseline comparison →") + "</p>"
+    body += details("Audit eligibility by attempt", table(
+        ["Attempt", "Fixed-baseline audit"],
+        [(run_link(k), labels(p["excluded"]) or "Comparable") for k, p in audit["runs"].items()],
+    ))
+    pending = [(run_link(k), case_link(c)) for k, p in audit["runs"].items() for c in p["pending"]]
     if pending:
-        body += "<h2>仅局部观察到转 PASS · 未在派生全量中复见</h2>" + table(
-            ["尝试", "入口或子项"], pending
+        body += "<h2>Targeted gains not seen again in a comparable full descendant</h2>" + table(
+            ["Attempt", "Entry or child"], pending
         )
-    headers = ["轮次", "修改", "范围", "执行", "缺失", "可比性"]
-    if excluded:
-        body += "<h2>不进入主趋势</h2>" + table(headers, excluded)
-    page(site, "index.html", "固定测试集 · 通过趋势", body)
+    page(site, "index.html", "Pass rate by attempt", body)
     page(
         site,
         "runs.html",
-        "修改记录",
+        "Attempt history",
         table(
-            [*headers, "对照", "派生自"],
+            [*headers, "Registered comparison", "Derived from"],
             [
                 row(k) + [run_link(runs[k]["base"]), run_link(runs[k].get("parent_run_id"))]
                 for k in reversed(points)
             ],
         ),
     )
-
 
 def change_cells(row):
     cid = row["case_id"]
@@ -202,9 +235,9 @@ def change_cells(row):
     if row["comparable"]:
         desc = labels([kind])
     elif kind in {"scope", "unobserved", "ambiguous", "definition_changed"}:
-        desc = "不可比较 · " + labels([kind])
+        desc = "Not comparable · " + labels([kind])
     else:
-        desc = "不可比较 · 仅供观察"
+        desc = "Not comparable · Observation only"
     return [anchor, status(row["before"]), status(row["after"]), desc]
 
 
@@ -219,7 +252,7 @@ def targeted_comparison(pair, result, base, planned):
         else:
             sub_changes.append(row)
 
-    headers = (pair["base_run"], pair["head_run"], "观察到的变化")
+    headers = (pair["base_run"], pair["head_run"], "Observed change")
     rows = []
     for cid in planned:
         if cid in entries:
@@ -227,14 +260,14 @@ def targeted_comparison(pair, result, base, planned):
         else:
             current = result["cases"][cid]
             before = lookup(base, current, cid)
-            rows.append([case_link(cid), status(before), status(current), "未观察到变化"])
-    active = table(["本轮调度入口", *headers], rows)
+            rows.append([case_link(cid), status(before), status(current), "No observed change"])
+    active = table(["Selected entries", *headers], rows)
     if sub_changes:
-        active += table(["所选入口的子项变化", *headers], map(change_cells, sub_changes))
+        active += table(["Child changes for selected entries", *headers], map(change_cells, sub_changes))
     excluded = (
         details(
-            f"范围外的对照项 · {len(outside)} 条",
-            table(["入口或子项", *headers], map(change_cells, outside)),
+            f"Out-of-scope comparisons · {len(outside)} rows",
+            table(["Entry or child", *headers], map(change_cells, outside)),
         )
         if outside
         else ""
@@ -251,22 +284,22 @@ def run_page(site, r, outputs, diffs, related):
     folder = f"evidence/{rid}/"
     files = [
         ("manifest.txt", "Manifest"),
-        ("changes.txt", "修改原文"),
-        ("serial.txt", "原始串口"),
-        ("seal.txt", "封存摘要"),
+        ("changes.txt", "Original changes"),
+        ("serial.txt", "Raw serial log"),
+        ("seal.txt", "Archive seal"),
     ]
     if r["actual_config_sha256"]:
-        files.append(("config.txt", "生效 .config"))
+        files.append(("config.txt", "Effective .config"))
     files.extend(
         (name if name.endswith(".txt") else name + ".txt", name) for name in r.get("extras", [])
     )
-    body = f"<p>{escape(r['at'])} · {escape(r['platform'])} · {escape(r['version'])} · {escape(r['profile'])} · 采集状态：{result['execution_status']}</p>"
+    body = f"<p>{escape(r['at'])} · {escape(r['platform'])} · {escape(r['version'])} · {escape(r['profile'])} · Execution status: {escape(result['execution_status'])}</p>"
     if targeted:
         outside = sum(row["status"] == "OUT_OF_SCOPE" for row in result["cases"].values())
-        body += f'<p class="muted">局部验证 · 调度 {len(planned)} 个入口 · {outside} 个固定入口不在本轮范围 · 不进入全量趋势。</p>'
-    body += f"<section><b>{escape(change['kind'])}　{escape(change['what'])}</b><p>意图：{escape(change['why'])}</p><p>派生自 {run_link(r.get('parent_run_id'))}　登记对照 {run_link(r['base'])}　关联尝试：{' '.join(run_link(k) for k in related) or '—'}</p>"
+        body += f'<p class="muted">Targeted only · {len(planned)} selected entries · {outside} fixed-baseline entries out of scope. Not a full-suite result.</p>'
+    body += f"<section><b>{escape(change['kind'])} · {escape(change['what'])}</b><p>Intent: {escape(change['why'])}</p><p>Derived from {run_link(r.get('parent_run_id'))} · Registered comparison {run_link(r['base'])} · Related attempts: {' '.join(run_link(k) for k in related) or '—'}</p>"
     body += (
-        f"<p>本轮计划 {len(r['planned'])} · {r['scope']}　"
+        f"<p>Planned entries: {len(r['planned'])} · {r['scope'].title()} · "
         + link(f"runs/{rid}/results.json", "results.json")
         + "</p>"
     )
@@ -274,24 +307,24 @@ def run_page(site, r, outputs, diffs, related):
     notes = {**change.get("explanation", {}), **r.get("config_reasons", {})}
     if notes:
         body += details(
-            "目标与配置说明",
-            table(["目标", "说明"], [[escape(k), escape(v)] for k, v in notes.items()]),
+            "Target and configuration notes",
+            table(["Target", "Explanation"], [[escape(k), escape(v)] for k, v in notes.items()]),
         )
     body += "</section>"
     if result["issues"]:
-        body += '<p class="warn">未闭合 · 仅供观察：' + labels(result["issues"]) + "</p>"
+        body += '<p class="warn">Incomplete evidence · Observation only: ' + labels(result["issues"]) + "</p>"
     if result["warnings"] or r["caveats"]:
         body += details(
-            "证据限制与解析告警",
+            "Evidence limitations and parser warnings",
             "<p>" + labels(r["caveats"] + result["warnings"]) + "</p>",
         )
     if not diffs:
-        body += "<p>未登记对照，仅展示单轮结果。</p>"
+        body += "<p>No registered comparison. Showing this attempt only.</p>"
     for pair in diffs:
         a = pair["base_run"]
-        label = "登记对照" if pair["registered"] else "固定基线对比 · 非登记对照"
+        label = "Registered comparison" if pair["registered"] else "Fixed-baseline comparison · Not registered"
         body += (
-            f'<h2 id="vs-{a}">{label}　{run_link(a)} → {rid}　'
+            f'<h2 id="vs-{a}">{label} · {run_link(a)} → {rid} · '
             + link(f"diffs/{a}/{rid}/diff.json", "diff.json")
             + "</h2>"
         )
@@ -307,18 +340,18 @@ def run_page(site, r, outputs, diffs, related):
                 + link(folder + "config.txt", rid + " .config")
             )
         body += (
-            "<section><b>实际 .config 差异</b><pre>"
-            + ("配置证据缺失，不能比较" if cfg is None else escape("\n".join(cfg)) or "无变化")
+            "<section><b>Effective .config differences</b><pre>"
+            + ("Config evidence missing; cannot compare" if cfg is None else escape("\n".join(cfg)) or "No changes")
             + "</pre></section>"
         )
         if targeted:
             body += excluded
         elif pair["changes"]:
             body += table(
-                ["入口或子项", a, rid, "观察到的变化"], map(change_cells, pair["changes"])
+                ["Entry or child", a, rid, "Observed change"], map(change_cells, pair["changes"])
             )
         else:
-            body += "<p>未观察到变化</p>"
+            body += "<p>No observed change</p>"
     observed = [
         [case_link(cid), status(row)]
         for cid, row in result["cases"].items()
@@ -326,12 +359,46 @@ def run_page(site, r, outputs, diffs, related):
     ]
     if observed:
         title = (
-            "本轮全部判决与固定入口"
+            "All verdicts and fixed-baseline entries"
             if not targeted
-            else ("本轮观测到的子项" if diffs else "本轮调度入口与观测到的子项")
+            else ("Observed children" if diffs else "Selected entries and observed children")
         )
-        body += f"<h2>{title}</h2>" + table(["入口或子项", "状态 · 原始证据"], observed)
+        body += f"<h2>{title}</h2>" + table(["Entry or child", "Status and raw evidence"], observed)
     page(site, f"run-{rid}.html", rid + " · " + change["title"], body)
+
+
+def case_latest(meta, run, item):
+    rid = run["id"]
+    name = "Entry verdict" if not meta["path"] else "Case verdict"
+    body = '<section class="latest"><h2>Latest selected attempt</h2>'
+    body += f"<p>{run_link(rid)} · {escape(run['version'])} · {run['scope'].title()}"
+    body += " · Complete</p>" if run["complete"] else " · Incomplete evidence</p>"
+    seen = item["status"] not in {"UNOBSERVED", "AMBIGUOUS"}
+    direct = {item["status"]: 1} if seen else {}
+    rows = [(name, direct)]
+    entry = run["entries"].get(meta["entry"])
+    if entry and (not meta["path"] or item.get("level") == "parent"):
+        path = meta["path"]
+        leaves = Counter(
+            s["status"] for s in entry["subs"]
+            if s["status"] not in MISSING
+            and (not path or (
+                not s.get("ambiguous") and not s.get("unresolved_path")
+                and len(s["path"]) > len(path) and s["path"][:len(path)] == path
+            ))
+        )
+        rows.append(("Observed leaf verdicts", leaves))
+        if not leaves:
+            body += "<p>No child verdicts were observed for this case in this attempt.</p>"
+    states = tally_headers(n for _, n in rows)
+    body += table(["Level", *states], [(label, *tally_cells(n, states)) for label, n in rows])
+    if not seen:
+        body += "<p>No usable verdict for this case in the latest selected attempt. Earlier observations are not substituted.</p>"
+    if item["evidence"] or item.get("observations"):
+        caption = f"{name} and serial evidence" if seen else "Available serial evidence"
+        body += f"<p>{caption}: {status(item)}</p>"
+    body += "<p>" + link(f"evidence/{rid}/serial.txt", f"Raw serial log for {rid}") + "</p>"
+    return body + "</section>"
 
 
 def render(site, runs, outputs, catalog, pairs):
@@ -351,7 +418,11 @@ def render(site, runs, outputs, catalog, pairs):
                 related[ref].append(k)
     for k, r in runs.items():
         run_page(site, r, outputs, comparisons[k], related[k])
-    latest = o["latest_comparable"]
+    latest = o["latest_complete_full"]
+    selected = {}
+    for rid, r in reversed(runs.items()):
+        for entry in r["planned"]:
+            selected.setdefault(entry, rid)
     groups = defaultdict(list)
     children = defaultdict(list)
     for cid, meta in sorted(catalog.items()):
@@ -360,19 +431,24 @@ def render(site, runs, outputs, catalog, pairs):
             children[meta["entry"]].append(cid)
     for cid, meta in catalog.items():
         name = meta["collection"]
-        body = link(collection(name), name) + " / " + case_link(identity(meta["entry"]))
+        relevant = selected.get(meta["entry"])
+        if relevant:
+            body = case_latest(meta, runs[relevant], lookup(outputs[relevant], meta, cid))
+        else:
+            body = "<p>No archived attempt selected this entry.</p>"
+        body += "<p>" + link(collection(name), name) + " / " + case_link(identity(meta["entry"])) + "</p>"
         if not meta["path"] and children[meta["entry"]]:
-            body += "<p>子项：" + " ".join(case_link(c) for c in children[meta["entry"]]) + "</p>"
+            body += "<p>Historical child paths: " + " ".join(case_link(c) for c in children[meta["entry"]]) + "</p>"
         rows = []
-        for rid, r in runs.items():
+        for rid, r in reversed(runs.items()):
             refs = []
             for row in changes[rid, cid]:
                 base = row["base_run"]
-                text = labels([row["kind"]]) if row["comparable"] else "不可比较"
-                label = "固定基线 · " if r["base"] != base else ""
+                text = labels([row["kind"]]) if row["comparable"] else "Not comparable"
+                label = "Fixed baseline · " if r["base"] != base else ""
                 refs.append(
                     link(f"run-{rid}.html#{row['ref']}", f"{label}{base} → {rid} · {text}")
-                    + "　"
+                    + " · "
                     + link(f"run-{rid}.html#vs-{base}", ".config")
                 )
             item = lookup(outputs[rid], meta, cid)
@@ -388,7 +464,7 @@ def render(site, runs, outputs, catalog, pairs):
                     "<br>".join(refs) or "—",
                 ]
             )
-        body += table(["轮次", "修改", "状态与原因", "登记对照", "变化记录"], rows)
+        body += table(["Attempt", "Change", "Status and reason", "Registered comparison", "Change records"], rows)
         page(site, f"case-{key(cid)}.html", cid, body)
     index = []
     for name, ids in groups.items():
@@ -398,7 +474,7 @@ def render(site, runs, outputs, catalog, pairs):
             item = lookup(outputs[latest], m, cid)
             row = [
                 case_link(cid),
-                " / ".join(escape(n) for n in m["path"]) or "入口",
+                " / ".join(escape(n) for n in m["path"]) or "Entry",
                 status(item),
             ]
             rows.append(row)
@@ -411,15 +487,15 @@ def render(site, runs, outputs, catalog, pairs):
         page(
             site,
             collection(name),
-            name + " · 历史测试清单",
-            "<p>涉及本集合的尝试："
+            name + " · Test history",
+            "<p>Attempts that selected this collection: "
             + " ".join(history)
             + "</p>"
-            + table(["测试历史", "路径", latest], rows),
+            + table(["Test history", "Path", f"{latest} (latest complete full run)"], rows),
         )
     page(
         site,
         "tests.html",
-        "Test 索引 · 所有历史路径",
-        table(["集合", "测试历史", "路径", latest], index),
+        "Test index · All historical paths",
+        table(["Collection", "Test history", "Path", f"{latest} (latest complete full run)"], index),
     )

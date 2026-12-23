@@ -206,8 +206,8 @@ class LedgerTest(unittest.TestCase):
         for text in (
             "SKIP→PASS 1",
             "PASS→SKIP 1",
-            "基线未调度本集合",
-            "仅供观察",
+            "Baseline did not select this collection",
+            "Observation only",
             "mm:run.sh / first",
             "#L6",
         ):
@@ -296,6 +296,39 @@ class LedgerTest(unittest.TestCase):
             report.verify(self.root)
         report.publish(self.root)
         report.verify(self.root)
+
+    def test_english_original_site_preserves_evidence_and_exports_attempt_rates(self):
+        from examples.fixture import LEGACY_NOTICE
+        from ksledger import report
+
+        self.spec["notice"] = LEGACY_NOTICE
+        self.spec["change"]["why"] = "未记录"
+        self.add()
+        self.spec.update(id="r2", scope="targeted", planned=["mm:run.sh"])
+        self.serial.write_text("1..1\n# Guest text: 原文保留\n# KSELFTEST-DONE\n")
+        self.add()
+        site = report.publish(self.root)
+        for file in ("index.html", "README.md", "run-r2.md", "entries.csv", "ledger.json"):
+            self.assertNotRegex((site / file).read_text(), r"[\u3400-\u9fff]")
+        page = (site / "index.html").read_text()
+        self.assertIn('<html lang="en">', page)
+        self.assertIn("Full runs cover the installed KernelCI registry", page)
+        ledger = store.read(site / "ledger.json")
+        self.assertEqual(ledger["attempts"]["r1"]["pass_rate"], 50.0)
+        self.assertEqual(ledger["attempts"]["r2"]["denominator"], 1)
+        self.assertIsNone(ledger["attempts"]["r2"]["pass_rate"])
+        readme = (site / "README.md").read_text()
+        self.assertIn("| Targeted | Incomplete | 0 | 1 | 2 | 1 | N/A |", readme)
+        entry = (site / f"test-{report.key('mm:run.sh')}.md").read_text()
+        self.assertIn("No usable verdict for this entry", entry)
+        self.assertIn("[Raw serial log for r2](evidence/r2/serial.txt)", entry)
+        self.assertIn("| Entry verdict | 0 | 0 | 0 | 0 |", entry)
+        log = site / "evidence/r2"
+        self.assertEqual((log / "serial.txt").read_bytes(), self.serial.read_bytes())
+        lines = (log / "lines/1.html").read_text()
+        self.assertIn('<html lang="en">', lines)
+        self.assertIn("Raw serial log", lines)
+        self.assertIn("原文保留", lines)
 
     def test_cli_import_search_and_diff(self):
         import subprocess

@@ -116,6 +116,7 @@ class SerialTests(unittest.TestCase):
             self.assertIn(problem, " ".join(report["issues"]))
         first = report["entries"]["mm:a"]
         self.assertEqual((first["status"], first["start"], first["line"]), ("FAIL", 2, 3))
+        self.assertIn("ambiguous_top", first["flags"])
 
     def test_plan_integrity_even_with_all_entries_present(self):
         a, b = "ok 1 - mm/a", "ok 2 - mm/b"

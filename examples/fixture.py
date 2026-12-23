@@ -22,6 +22,10 @@ ok 3 selftests: mm: map # SKIP unsupported
 """
 FULL = BASE.replace(" # SKIP unavailable", "").replace("not ok", "ok").replace(" # exit 1", "")
 TRIAL = FULL.replace("1..3", "1..1").split("ok 2 selftests:")[0] + "# KSELFTEST-DONE\n"
+LEGACY_NOTICE = (
+    "KernelCI 安装清单全量，不含上游未注册测试。"
+    "原版 runner -o 25；多台隔离 QEMU 按计划顺序拼接原始串口。"
+)
 
 
 def fixture(root):
@@ -46,6 +50,7 @@ def fixture(root):
                         "platform": "rv64 · synthetic",
                         "profile": "default",
                         "scope": scope,
+                        **({"notice": LEGACY_NOTICE} if rid == "C" else {}),
                         "parent_run_id": parent,
                         "compare_to": base,
                         "env": {

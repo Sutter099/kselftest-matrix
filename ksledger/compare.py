@@ -70,18 +70,18 @@ def compare(base, head) -> dict:
         if base["env"].get(k) != head["env"].get(k)
     }
     if head["base"] != base["id"]:
-        warnings.append("非登记对照，目标轮说明不能代表全部中间改动。")
+        warnings.append("Not the registered comparison; the target's notes do not cover all intervening changes.")
     if not (base["complete"] and head["complete"]):
-        warnings.append("存在未闭合轮次，仅展示已观测差异，不能作完整验收。")
+        warnings.append("At least one attempt is incomplete. Observed differences are not a complete validation.")
     fields = [
         k for k in ("platform", "profile", "version", "actual_config_sha256") if base[k] != head[k]
     ]
     if fields or env:
-        warnings.append("输入有变化，不能自动判定单一根因：" + ", ".join(fields + list(env)))
+        warnings.append("Inputs changed; no single cause can be inferred: " + ", ".join(fields + list(env)))
     if base["env"]["tests"] != head["env"]["tests"]:
-        warnings.append("测试包发生变化。核对测试语义和判据，不能直接归为内核修复。")
+        warnings.append("The test package changed. Check test semantics before attributing changes to the kernel.")
     if base["installed"] != head["installed"]:
-        warnings.append("安装清单发生变化，请单独审查新增和移除。")
+        warnings.append("The installed inventory changed. Review additions and removals separately.")
 
     def add(key, name, left, right, ambiguous=False):
         old, new = left.get("status"), right.get("status")

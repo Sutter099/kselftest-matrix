@@ -4,7 +4,7 @@ from prepare import prepare,sha
 root=Path('ledger');site=root/'history';cli=[sys.executable,'-B','-m','ksledger','--root','ledger']
 def read(p):return json.loads(Path(p).read_bytes())
 def stats():
-    o=read(site/'overview.json'); last=0;trials=[];best=o['runs']['A03']['counts']['PASS'];seen=set()
+    o=read(site/'overview.json')['fixed_baseline']; last=0;trials=[];best=o['runs']['A03']['counts']['PASS'];seen=set()
     for i in range(4,len(o['runs'])+1):
         rid=f'A{i:02}'; spec=read(root/'runs'/rid/'manifest.json');ref=spec['compare_to'];d=read(site/'diffs'/ref/rid/'diff.json');p=o['runs'][rid]; fixed=set(o['fixed']);f=[x for x in d['changes'] if x['comparable'] and x['case_id'] in fixed];g=[x['case_id'] for x in f if x['after']['status']=='PASS' and x['before']['status']!='PASS'];loss=[x['case_id'] for x in f if x['before']['status']=='PASS' and x['after']['status']!='PASS'];new=set(g)-seen
         improved=(rid in o['trend'] and p['counts'].get('PASS',0)>best) if spec['scope']=='full' else len(new)>len(loss)

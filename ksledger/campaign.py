@@ -1,4 +1,4 @@
-"""Replay sealed observations, never an adapter, for an explicit fixed cohort."""
+"""Replay sealed observations into an attempt overview and fixed-baseline audit."""
 
 import shutil
 from collections import Counter, defaultdict
@@ -47,12 +47,12 @@ def results(run, catalog):
         row = run["entries"][entry]
         point = observation(run, row)
         if row.get("ambiguous_top"):
-            point = unavailable("AMBIGUOUS", "重复入口判决")
+            point = unavailable("AMBIGUOUS", "Duplicate entry verdicts")
             point["observations"] = [observation(run, v) for v in row["verdicts"]]
         elif row["status"] in MISSING:
             point.update(
                 status="UNOBSERVED",
-                reason=row["reason"] or ("已见开始，无判决" if row["start"] else "无判决"),
+                reason=row["reason"] or ("Start seen, no verdict" if row["start"] else "No verdict"),
             )
         point.update(flags=row["flags"], warnings=row["warnings"])
         warnings.extend(f"{entry}: {w}" for w in row["warnings"])
@@ -64,7 +64,7 @@ def results(run, catalog):
                 unresolved = item.get("unresolved_path")
                 if unresolved or item.get("unnamed") or not path:
                     child = f"{cid}/!unknown/{run['id']}/{item['line']}"
-                    path = ["父路径未知", *path] if unresolved and path else ["未命名"]
+                    path = ["Unknown parent path", *path] if unresolved and path else ["Unnamed"]
                 else:
                     child = identity(entry, path)
                 catalog[child] = dict(**meta, path=path)
@@ -72,7 +72,7 @@ def results(run, catalog):
         for child, group in grouped.items():
             level, v = group[0]
             if len(group) > 1 or v.get("ambiguous") or row.get("ambiguous_top"):
-                item = unavailable("AMBIGUOUS", "重名、无名或路径不完整，未配对")
+                item = unavailable("AMBIGUOUS", "Duplicate or missing name or incomplete path; not paired")
                 item["observations"] = [dict(observation(run, s), level=k) for k, s in group]
                 warnings.append(f"{child}: {item['reason']}")
             else:
@@ -99,8 +99,8 @@ def lookup(result, meta, cid):
     if cid in result["cases"]:
         return result["cases"][cid]
     if meta["entry"] not in result["planned"] and result["scope"] == "targeted":
-        return unavailable("OUT_OF_SCOPE", "未纳入本轮计划")
-    return unavailable("UNOBSERVED", "本轮无对应判决")
+        return unavailable("OUT_OF_SCOPE", "Not selected for this attempt")
+    return unavailable("UNOBSERVED", "No matching verdict in this attempt")
 
 
 def incompatible(a, b):
@@ -205,8 +205,8 @@ def build(root, site, *, baseline):
                 dest / (name + ".txt" if not name.endswith(".txt") else name),
             )
         outputs[rid] = dict(results(r, catalog), scope=r["scope"])
-    points = {}
-    trend = []
+    audit_points = {}
+    audit_trend = []
     pairs = {}
     for rid, r in runs.items():
         result = outputs[rid]
@@ -219,7 +219,7 @@ def build(root, site, *, baseline):
         out.mkdir(parents=True)
         store.save(out / "results.json", result)
         blocked = incompatible(base, r)
-        if rid != baseline and not trend:
+        if rid != baseline and not audit_trend:
             blocked.append("before_baseline")
         if r["scope"] != "full":
             blocked.append("targeted")
@@ -232,14 +232,8 @@ def build(root, site, *, baseline):
         if missing or counts["OUT_OF_SCOPE"]:
             blocked.append("coverage_gap")
         if not blocked:
-            trend.append(rid)
-        points[rid] = {
-            "run_id": rid,
-            "version": r["version"],
-            "platform": r["platform"],
-            "scope": r["scope"],
-            "requested": r.get("requested_scope", "full" if r["scope"] == "full" else r["planned"]),
-            "execution_status": result["execution_status"],
+            audit_trend.append(rid)
+        audit_points[rid] = {
             "counts": dict(counts),
             "missing": missing,
             "excluded": blocked,
@@ -251,18 +245,18 @@ def build(root, site, *, baseline):
             pair = difference(runs[r["base"]], r, outputs, catalog, configs)
             pairs[r["base"], rid] = pair
             if r["scope"] == "targeted":
-                points[rid]["local_gains"] = [
+                audit_points[rid]["local_gains"] = [
                     x["case_id"]
                     for x in pair["changes"]
                     if x["comparable"] and x["kind"] in {"recovered", "coverage"}
                 ]
-    latest = trend[-1]
+    latest = audit_trend[-1]
     # Only a full descendant carrying the same observed PASS provides follow-up.
-    for rid, point in points.items():
+    for rid, point in audit_points.items():
         if not point["local_gains"]:
             continue
         pending = set(point["local_gains"])
-        for full in trend:
+        for full in audit_trend:
             ancestor = runs[full].get("parent_run_id")
             while ancestor and ancestor != rid:
                 ancestor = runs[ancestor].get("parent_run_id")
@@ -285,36 +279,50 @@ def build(root, site, *, baseline):
     for cid in fixed:
         old, new = [outputs[k]["cases"][cid]["status"] for k in (baseline, latest)]
         summary[category(old, new)].append(cid)
-    change = points[latest]["counts"].get("PASS", 0) - points[baseline]["counts"].get("PASS", 0)
+    change = (audit_points[latest]["counts"].get("PASS", 0)
+              - audit_points[baseline]["counts"].get("PASS", 0))
+    points = report.attempts(runs.values())
+    latest_full = next(
+        rid for rid in reversed(points)
+        if points[rid]["scope"] == "full" and points[rid]["complete"] and not points[rid]["missing"]
+    )
     overview = dict(
-        **VERSION,
+        schema="ksledger.overview/2",
+        parser=VERSION["parser"],
         archive_head=data["head"],
-        baseline=baseline,
         latest_attempt=next(reversed(runs)),
-        latest_comparable=latest,
-        platform=base["platform"],
-        profile=base["profile"],
-        fixed=fixed,
-        denominator=len(fixed),
-        unit="installed_entry",
+        latest_complete_full=latest_full,
+        unit="planned_entry",
         runs=points,
-        trend=trend,
-        summary=dict(summary),
-        delta_pp=round(100 * change / len(fixed), 2),
+        trend=list(runs),
+        fixed_baseline=dict(
+            baseline=baseline,
+            latest_comparable=latest,
+            platform=base["platform"],
+            profile=base["profile"],
+            fixed=fixed,
+            denominator=len(fixed),
+            unit="installed_entry",
+            runs=audit_points,
+            trend=audit_trend,
+            summary=dict(summary),
+            delta_pp=round(100 * change / len(fixed), 2),
+        ),
     )
     groups = defaultdict(list)
-    for cid in fixed:
+    for entry in runs[latest_full]["installed"]:
+        cid = identity(entry)
         groups[catalog[cid]["collection"]].append(cid)
     overview["collections"] = {
         name: {
-            "run_id": latest,
+            "run_id": latest_full,
             "ids": ids,
-            "counts": dict(Counter(outputs[latest]["cases"][cid]["status"] for cid in ids)),
+            "counts": dict(Counter(outputs[latest_full]["cases"][cid]["status"] for cid in ids)),
         }
         for name, ids in sorted(groups.items())
     }
     store.save(site / "overview.json", overview)
     from .views import render
 
-    render(site, runs, outputs, catalog, pairs)
-    return dict(data, current=latest)
+    render(site, {rid: report.display_metadata(r) for rid, r in runs.items()}, outputs, catalog, pairs)
+    return dict(data, current=latest_full)

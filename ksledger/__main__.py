@@ -44,7 +44,7 @@ def parser():
     p = sub.add_parser("annotate")
     p.add_argument("note", type=Path)
     p = sub.add_parser("verify")
-    p.add_argument("--baseline", help="verify a fixed-cohort audit instead of the legacy site")
+    p.add_argument("--baseline", help="verify the attempt history and its fixed-baseline audit instead of the original site")
     p.add_argument(
         "--site",
         type=Path,
@@ -52,8 +52,8 @@ def parser():
     )
     p.add_argument("--head", help="compare against a separately trusted receipt")
     sub.add_parser("build")
-    p = sub.add_parser("report", help="rebuild fixed-cohort audit from sealed runs")
-    p.add_argument("--baseline", required=True)
+    p = sub.add_parser("report", help="rebuild the attempt history and fixed-baseline audit from sealed runs")
+    p.add_argument("--baseline", required=True, help="complete full run for the secondary audit")
     p = sub.add_parser("diff")
     p.add_argument("before")
     p.add_argument("after")
