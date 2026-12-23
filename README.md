@@ -81,6 +81,12 @@ paths and configs for sensitive data before sharing. No automatic redaction.
   If the selected attempt has no usable verdict for the case, the page says so
   instead of substituting older evidence. Entry verdicts and observed leaf
   verdicts are counted separately; no child is inferred from a parent status.
+- Results without a stable child name or complete parent path remain run-local
+  observations (`observed_run`, `identity_issue`), not independent historical
+  tests. The run, entry, collection and test-index pages list their actual verdicts,
+  diagnostics and serial links under **Unresolved observations**. Comparisons
+  list their IDs in `unpaired` instead of manufacturing cross-run missing results.
+  An unnamed PASS or SKIP is still an observed verdict, not an unknown outcome.
 - `diffs/BASE/HEAD/diff.json` is the shared index for run and case links. Only
   registered comparisons and the explicit baseline-to-latest summary are built.
   Each row carries both run IDs, both observations, a reference and comparability.
@@ -99,11 +105,36 @@ paths and configs for sensitive data before sharing. No automatic redaction.
   output, dynamic names and renames cannot be reliably reconstructed. Inspect
   issues, flags, missing paths and the original lines. Do not infer hidden
   children from totals. Never treat a coverage unlock as a kernel fix.
+- For a complete `run_vmtests.sh` `running <command>` banner, a captured start
+  identifies the wrapper even when timeout prevents its final verdict. Observed
+  children keep that parent path and cite the banner as `wrapper_start` evidence.
+  This does not supply a parent verdict, fill missing children, or make an
+  incomplete run complete. Arguments remain part of the wrapper identity;
+  repeated commands, conflicting closing names and explicit log loss remain
+  subject to ambiguity checks. Unframed `running` diagnostics are not identities.
+  The exact older BusyBox `tr` separator format is supported too; arbitrary
+  repeated diagnostics are not accepted as wrapper boundaries.
 - Some tests print the exact case name after `# SKIP`. For
   [`riscv:pointer_masking`](https://github.com/torvalds/linux/blob/v6.19/tools/testing/selftests/riscv/abi/pointer_masking.c),
   the PMLEN probe uses the same label in its skip and normal branches. The
   parser pairs those labels, records `identity_source: skip_payload`, and
   preserves the original line. Free-text skip reasons remain unpaired.
+- Legacy `alloc_tag:allocinfo_ioctl_test` output uses `# SKIP Skipping <identifier>`
+  instead of a standard result name. An entry-scoped compatibility rule recovers
+  that identifier only when the result has no name, recording `skip_payload`
+  provenance without changing the verdict, reason or source line. Standard named
+  PASS, FAIL and SKIP results bypass the rule. Remove its entry from
+  `_DIRECTIVE_IDENTITIES` in `ksledger/_serial_compat.py` to retire compatibility;
+  no parser-flow or report changes are needed.
+  Keep it while replaying old captures: removal makes those old unnamed results
+  unpaired again. Never use arbitrary skip reasons or result numbers as identities.
+  See the emitter's [skip and normal branches](https://github.com/torvalds/linux/blob/master/tools/testing/selftests/alloc_tag/allocinfo_ioctl_test.c).
+- Other documented directive-name formats (cgroup, UDP checksum, vDSO and
+  nanosleep) are isolated in the same compatibility module. UFFD, mremap XFAIL
+  and khugepaged rules additionally require an already captured matching wrapper
+  command via `_WRAPPED_IDENTITIES`. Every rule is independently removable;
+  standard named results bypass them. Duplicate names and torn output stay
+  ambiguous even when a known name format is recovered.
 - Inner verdict, version and plan syntax use Linux's [KUnit parser] at
   `29afed142d64e`. `ksledger` still tracks runner framing, original line
   numbers, plans that overrun or end early, extended kselftest statuses and
