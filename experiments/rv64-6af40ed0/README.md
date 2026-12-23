@@ -4,7 +4,7 @@
 
 ## Replay offline
 
-From the repository root, with Python 3.11+ on Linux:
+From the repository root, with Python 3.12+ on Linux:
 
 ```sh
 root=experiments/rv64-6af40ed0
@@ -12,16 +12,27 @@ python3 -B -S -m ksledger --root "$root" report --baseline A03
 python3 -B -S -m ksledger --root "$root" verify --baseline A03 --head b3a98c03aa956f7669d7de16a3b0efeb13a54bf488eaf1934f1c11d1931770f8
 ```
 
-Open `history/index.html` under this directory. The overview shows every archived
-attempt in order, including attempts before A03, incomplete captures, and targeted
-runs. Each attempt uses its own planned entry total. Targeted rates are not full
-results, and attempts with no usable entry verdicts are marked N/A. The secondary
-fixed-baseline audit compares only matching complete full runs. Case pages show
-the newest attempt that selected the entry, separate counts for its own verdict
-and any observed children, and links to that attempt's serial evidence. An
-unobserved case is not filled in from an older attempt.
-`python3 -B -S "$root/export.py"` refreshes the GitHub tables and static previews
-from that report. The report does not read the previews or `decisions.json`.
+Open `site/index.html` under this directory. `report` is the single HTML generator;
+`verify` checks the same snapshot, including its additional Markdown and CSV
+exports. Both commands pin A03 here to preserve this campaign's audit. In other
+archives, omitting `--baseline` selects the earliest eligible complete full run;
+targeted-only or incomplete-only archives still render without a fixed audit.
+
+The overview shows every archived attempt in order, including attempts before
+A03, incomplete captures, and targeted runs. Each attempt uses its own planned
+entry total. Targeted rates are not full results, and attempts with no usable
+entry verdicts are marked N/A. The secondary fixed-baseline audit compares only
+matching complete full runs. The collection table uses the latest complete full
+run, or only the latest attempt's selected entries if no complete full run exists;
+it never unions targeted results into a full result. Case pages show the newest
+attempt that selected the entry, separate counts for its own verdict and any
+observed children, and links to that attempt's serial evidence. An unobserved
+case is not filled in from an older attempt.
+
+`python3 -B -S "$root/export.py"` refreshes `SUMMARY.md`, `ENTRIES.md`,
+`overview.json` and `trend.svg` from `site/`. These extra GitHub tables and previews
+also support an unavailable audit without inventing a baseline. The report does
+not read the previews or `decisions.json`.
 
 ## Scope
 
@@ -97,8 +108,8 @@ tools and modules built against the same kernel configuration. See
 Use a new archive. Old recipes identify the source tarball; new recipes
 identify the exact `tests.cpio` injected into the ramdisk. These identities
 must not be mixed in the fixed-baseline audit, but they would each appear in the
-attempt overview. The historical `rounds.py` gate uses only the fixed audit for
-full-run comparisons and belongs to the old campaign.
+attempt overview. The historical `rounds.py` gate explicitly pins A03 and uses
+only the fixed audit for full-run comparisons; it belongs to the old campaign.
 
 The separate workspace needs `Image`, `config.txt`, `opensbi.bin`, `base.gz`,
 `kselftest.tar.xz` and `debs/coreutils/usr/bin/timeout`. Packaging also requires
@@ -121,6 +132,8 @@ python3 -B -S -m ksledger --root "$archive" report --baseline B01
 
 Keep the prepared artifacts immutable. The adapter uses the recipe-relative
 kernel and ramdisk in QEMU and checks their digests before dispatch.
+The `recipe` command already publishes `site/`; the explicit `report --baseline
+B01` above pins the new campaign's audit and requires B01 to be complete and full.
 `paths.tests` points to the full installed `/ksft` archive; the source tarball
 digest is retained separately in `env.tests_source_sha256`. The adapter rejects
 an initramfs whose last archive differs from `paths.tests`, or whose earlier

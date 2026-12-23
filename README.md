@@ -8,17 +8,24 @@ remains a separate report; its numbers are not imported as observations.
 
 ## Attempt overview and fixed-baseline audit
 
-Linux, Python 3.11+, standard library. From this checkout, rebuild an existing
+Linux, Python 3.12+, standard library. From this checkout, rebuild an existing
 archive **without** running a guest, an agent, or any command in a manifest:
 
 ```sh
-python3 -B -m ksledger --root ledger report --baseline A
+python3 -B -m ksledger --root ledger report
 ```
 
-Open `ledger/history/index.html` directly. `history/` is an atomically replaced
-snapshot, separate from the original `build` dashboard in `site/`. To try the
-whole flow offline, use a fresh path. These four attempts are **synthetic**:
-full A, collection B, full C derived from B but compared to A, failed build D.
+Open `ledger/site/index.html` directly. `report` is the single HTML generator;
+`site/` is an atomically replaced snapshot. `recipe`, `capture`, `ingest` and
+`annotate` automatically publish the same report after recording their evidence.
+The old `ksledger build` command has been removed, not aliased. Independent
+knowledge-base tools such as `tools/build_all.py` are unchanged.
+
+`--baseline ID` is optional: by default the audit uses the earliest eligible
+complete full run. Archives containing only targeted or incomplete attempts
+still render, with no fixed-baseline audit. To try the whole flow offline, use a
+fresh path. These four attempts are **synthetic**: full A, collection B, full C
+derived from B but compared to A, failed build D.
 
 ```sh
 python3 -B examples/fixture.py ledger/demo
@@ -29,23 +36,25 @@ python3 -B -m ksledger --root ledger/demo verify --baseline A
 [Recipe and adapter contract](docs/recipe.md) explains the existing guest
 runner interface, required artifacts, config requests and failure handling.
 A CI job can persist `runs/` and optional `reviews/`, pin its receipt separately,
-then publish the dereferenced `history/` directory as a private artifact:
+then publish the dereferenced `site/` directory as a private artifact:
 
 ```sh
 set -eu
 rc=0
 python3 -B -m ksledger --root ledger recipe "$RECIPE" --timeout 3600 -- "$ADAPTER" || rc=$?
 case "$rc" in 0|2) ;; *) exit "$rc" ;; esac
-python3 -B -S -m ksledger --root ledger report --baseline "$BASELINE"
-python3 -B -S -m ksledger --root ledger verify --baseline "$BASELINE"
+python3 -B -S -m ksledger --root ledger verify
 exit "$rc"
 ```
 
 Upload artifacts even on failure. A successful capture means completeness,
-not passing tests. `verify --baseline A --site PATH --head RECEIPT` compares a
-published copy byte-for-byte with a fresh replay and checks the archive head.
-The head is a checksum, not authentication. Review raw logs, patches, recipes,
-paths and configs for sensitive data before sharing. No automatic redaction.
+not passing tests. There is one verification interface: `verify --site PATH
+--head RECEIPT` compares a published copy byte-for-byte with a fresh replay and
+checks the archive head. Pass the same `--baseline ID` to `report` and `verify`
+when overriding automatic baseline selection; it changes the audit, not the
+generator or publication directory. The head is a checksum, not authentication.
+Review raw logs, patches, recipes, paths and configs for sensitive data before
+sharing. No automatic redaction.
 
 ### Audit data contract
 
@@ -61,13 +70,20 @@ paths and configs for sensitive data before sharing. No automatic redaction.
   and complete versus incomplete evidence. Inventory, platform, profile, and
   test package changes do not remove an attempt. Lower rates stay visible;
   rates across different setups are descriptive, not like-for-like gains.
-  The collection count table uses the latest complete full attempt, whether or
-  not it matches the baseline, and puts status names in the column headers.
-- `fixed_baseline` is the secondary audit. `--baseline` must name a complete
-  full run. Only complete full attempts at or after that baseline with matching
-  platform, profile, test package and installed registration IDs enter the audit
-  trend. Its `runs` map retains exclusion reasons and fixed-cohort counts. Neither
-  view adds nested verdicts to entry counts. Inner plan warnings are reported
+  The collection count table uses `collection_run`: the latest complete full
+  attempt, whether or not it matches the baseline, or the latest archived attempt
+  when no complete full run exists. In the latter case, only that attempt's
+  selected entries are counted, never a union of targeted attempts. Status names
+  are column headers and all counts remain numeric. `latest_complete_full` is
+  `null` when unavailable.
+- `fixed_baseline` is the secondary audit. An explicit `--baseline` must name an
+  eligible complete full run; when omitted, the earliest such run is selected.
+  If none exists, `fixed_baseline` is `null`: attempt rates, collection results
+  and observed evidence remain available without claiming a fixed-cohort gain.
+  Only complete full attempts at or after the baseline with matching platform,
+  profile, test package and installed registration IDs enter the audit trend.
+  Its `runs` map retains exclusion reasons and fixed-cohort counts. Neither view
+  adds nested verdicts to entry counts. Inner plan warnings are reported
   separately and do not replace the official entry verdict.
 - `runs/ID/results.json` is derived in the **site**, never in the archive.
   It records actual observations, fixed entries and 1-based source ranges.
@@ -145,12 +161,12 @@ paths and configs for sensitive data before sharing. No automatic redaction.
 
 ## Read an archive
 
-Linux, Python 3.11+, standard library only. Run from the repository root. The
+Linux, Python 3.12+, standard library only. Run from the repository root. The
 portable example includes a `ledger/` archive; a source checkout starts empty.
 Pass `--root /path/to/archive` **before** the subcommand to change the default.
 
 ```sh
-python3 -m ksledger build
+python3 -m ksledger report
 python3 -m ksledger verify
 python3 -m ksledger list
 python3 -m ksledger diff A B
@@ -163,25 +179,27 @@ python3 -m ksledger env 7.4 --manifest-only
 Open `ledger/site/index.html` locally. Select a collection, entry, then subtest.
 The overview lists every attempt's pass rate and scope above the selected
 attempt’s collection results. Collection count cells are numeric and retain
-status colors. Both sites and their derived exports use English labels; known
+status colors. The HTML and its derived exports use English labels; known
 legacy display notes are translated in the report only. Raw evidence and
 verdict diagnostics retain their original text.
 The collection timeline includes only runs that scheduled the collection.
-Expand a change for its intent and matched before/after counts. Select the
-baseline arrow for a collection-only diff, or filter to flips or targeted runs.
-A missing baseline observation is not backfilled from the preceding row.
+Registered comparisons show intent and matched before/after observations. A
+missing baseline observation is not backfilled from the preceding attempt.
 The per-run Markdown collection page links to the same history. The CLI returns
 all scheduled rounds, including incomplete observations, in archive order.
-Each observed verdict links to its raw line. Compare any two runs, or follow the
-registered `base` for an intervention. `env` matches an exact run ID first, then
-all version prefixes; `--manifest-only` checks only the matched manifest against
-its receipt and avoids decompressing logs. Omit it to replay the archive.
+Each observed verdict links to its raw line. Use `diff BASE HEAD` to compare any
+two archived runs, or follow the registered comparison for an intervention.
+`env` matches an exact run ID first, then all version prefixes; `--manifest-only`
+checks only the matched manifest against its receipt and avoids decompressing
+logs. Omit it to replay the archive.
 
-The default view is the last **archived**, complete `full` run on the `default`
-profile, not a union of the best results. Keep independent platforms/campaigns
-in separate roots. Full means all installed registrations, not all upstream
-tests. Keep the original inventory even for targeted runs. Do not silently
-shrink an inventory to clear failures. Completion is separate from success.
+The collection view uses the last **archived**, complete `full` run, not a union
+of the best results. Without one, it shows the latest attempt's selected entries
+and explicitly discloses the lack of complete full-suite results. Keep independent
+platforms/campaigns in separate roots. Full means all installed registrations,
+not all upstream tests. Keep the original inventory even for targeted runs. Do
+not silently shrink an inventory to clear failures. Completion is separate from
+success.
 
 ## Record a run
 
@@ -278,18 +296,20 @@ Nested output must reach serial. Truncated, unstarted and unobserved are not SKI
 Exit 0 on a complete recording, even with test failures; 2 on an archived
 incomplete recording, including failed capture preflight; 1 on processing
 errors. Argument errors also use argparse exit 2; check the JSON run ID. If a
-publish is interrupted, inspect `list` and run `build`; do not reuse an ID.
+publish is interrupted, inspect `list` and run `report`; do not reuse an ID.
 
 ## Evidence and comparison
 
 - `runs/ID/`: exact `serial.txt.gz`, `config.txt`, `manifest.json`, `changes.txt`
   and hash-linked `seal.json`. `reviews/` contains separately sealed citations.
   `annotate NOTE.json` appends a citation without changing a result.
-- `site/`: regenerated HTML, Markdown, CSV, JSON and plain text evidence.
-  `README.md` is the Markdown index; `diff-ID.md` compares with the registered
-  base. The HTML embeds the observation index, not the serial logs. Raw line
-  links open pages of 1,000 lines. Full exports also include uncompressed logs;
-  publish only to trusted readers. Avoid copying `site` as a symlink.
+- `site/`: the one regenerated HTML report, plus Markdown, CSV, JSON and plain
+  text exports. `README.md` is the Markdown index; `diff-ID.md` compares with the
+  registered base. `entries.csv` and `subtests.csv` retain separate entry and
+  child observations. These are additional exports, not alternate HTML
+  generators. Raw line links open pages of 1,000 lines. Exports also include
+  uncompressed logs; publish only to trusted readers. Dereference the `site/`
+  symlink when copying it.
 - Entry identity is the exact installed `collection:entry`. Subtest identity
   is its full observed name within that entry. Sequence numbers are local.
   Only unique names with observations on both sides can flip. Review renames,
@@ -299,11 +319,12 @@ publish is interrupted, inspect `list` and run `build`; do not reuse an ID.
   unresolved config deltas and coverage flags. `diff` includes one-sided rows.
   `SKIP → PASS` is coverage, `FAIL → SKIP` is not recovery. No heuristic proves
   causation. A changed package can change the meaning of the same name.
-- `verify` checks receipts, reparses all logs, re-renders and compares file sets
-  and bytes. `verify --site DIR` checks a copied export. Save `head` separately
-  and use `verify --head DIGEST` to detect tail deletion or replacement. This is
-  not a signature. Pin the tool revision too; `ledger.json` records processor
-  hashes. A deliberate parser change requires rebuilding the derived snapshot.
+- `verify` checks receipts, reparses all logs, re-renders the same report and
+  compares file sets and bytes, including the extra exports. `verify --site DIR`
+  checks a copied snapshot. Save `head` separately and use `verify --head DIGEST`
+  to detect tail deletion or replacement. This is not a signature. Pin the tool
+  revision too; `ledger.json` records processor hashes. A deliberate parser
+  change requires rebuilding with `report`.
 - Writes are serialized with a local file lock, including capture. Publish uses
   a symlink swap. Use local Linux storage for the archive. Replays and full
   exports are linear in raw bytes plus report generation; the offline index

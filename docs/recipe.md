@@ -75,3 +75,24 @@ not shipped binaries.
   sealed but incomplete, 1 means an error. Invalid inputs and duplicate IDs fail
   before launch. Host loss, process termination or storage failure during capture
   can prevent sealing. Keep runner-side backups; never retry under an existing ID.
+
+## Reporting and publication
+
+Use Python 3.12+ on Linux. After sealing a complete or incomplete attempt,
+`recipe` automatically publishes the same `site/` report as `capture`, `ingest`
+and `annotate`. To regenerate it offline without invoking the adapter:
+
+```sh
+python3 -B -m ksledger --root ledger report
+python3 -B -m ksledger --root ledger verify
+```
+
+Open `ledger/site/index.html`. There is one HTML generator and one `verify`
+interface; Markdown, CSV and evidence exports remain in the same snapshot.
+`--baseline ID` optionally pins a complete full run for the secondary audit;
+otherwise the earliest eligible complete full run is used. Pass the same override
+to `report` and `verify`. A targeted-only or incomplete-only archive still renders
+without an audit. Its collection summary covers only the latest attempt's
+selected entries, not a union of attempts or a complete full-suite result.
+Use `verify --site PATH --head RECEIPT` for a published copy and separately pinned
+archive head. Dereference `site/` when copying it; do not publish only the symlink.
