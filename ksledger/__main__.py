@@ -2,17 +2,55 @@
 
 import argparse
 import json
+import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import report, store
 from .compare import audit, collection_history, compare, counts
 
 
+def positive_int(value):
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def parser():
     cli = argparse.ArgumentParser(prog="python3 -m ksledger")
     cli.add_argument("--root", type=Path, default=Path("ledger"))
     sub = cli.add_subparsers(required=True, dest="op")
+    p = sub.add_parser("qemu", help="build local sources and capture an isolated RV64 QEMU experiment")
+    p.add_argument("--kernel", required=True, type=Path, help="Linux source tree containing kselftests")
+    p.add_argument("--qemu", required=True, type=Path, help="QEMU source tree or qemu-system-riscv64 executable")
+    rootfs = p.add_mutually_exclusive_group(required=True)
+    rootfs.add_argument("--busybox", type=Path, help="BusyBox source tree for a static guest rootfs")
+    rootfs.add_argument("--ramdisk", type=Path, help="existing newc initramfs, optionally gzip-compressed")
+    p.add_argument("--id", help="fresh run ID; default: a UTC timestamp")
+    p.add_argument("--workdir", type=Path, help="prepared inputs and build cache; default: ROOT/inputs")
+    p.add_argument("--kernel-build", type=Path, help="kernel output directory; default: reuse configured tree or a fresh output")
+    p.add_argument("--busybox-build", type=Path, help="BusyBox output directory")
+    p.add_argument("--qemu-build", type=Path, help="QEMU build directory")
+    p.add_argument("--config", type=Path, help="initial kernel configuration; otherwise preserve existing config or use defconfig")
+    p.add_argument("--fragment", action="append", type=Path, default=[], help="kernel config fragment; repeatable")
+    p.add_argument("--cross-compile", default=os.environ.get("CROSS_COMPILE", "riscv64-linux-gnu-"))
+    p.add_argument("--jobs", type=positive_int, default=min(os.cpu_count() or 1, 8))
+    p.add_argument("--targets", nargs="+", default=[], help="selftest collections to build; default: all upstream targets")
+    p.add_argument("--scope", default="full", help="full installed suite, one collection, or collection:entry")
+    p.add_argument("--cpu", default="rv64,v=true,supm=true")
+    p.add_argument("--smp", type=positive_int, default=4)
+    p.add_argument("--memory", default="2G")
+    p.add_argument("--firmware", type=Path, help="OpenSBI firmware override; otherwise resolve from QEMU")
+    p.add_argument("--timeout", type=positive_int, default=3600, help="guest wall-clock limit in seconds")
+    p.add_argument("--test-timeout", type=positive_int, default=45, help="official runner timeout per entry")
+    p.add_argument("--compare-to", help="existing run to compare against")
+    p.add_argument("--parent-run-id", help="existing run this attempt derives from")
+    p.add_argument("--profile", default="rv64-qemu")
+    p.add_argument("--title", default="Source-built RV64 experiment")
+    p.add_argument("--why", default="Measure kselftests built from the supplied Linux source")
+    p.add_argument("--prepare-only", action="store_true", help="build verified inputs and recipe without launching a guest")
     for op in ["ingest", "capture"]:
         p = sub.add_parser(
             op,
@@ -163,6 +201,24 @@ def main(argv):
         tail, argv = argv[pivot + 1 :], argv[:pivot]
     args = parser().parse_args(argv)
     root, op = args.root.resolve(), args.op
+    if op == "qemu":
+        from . import qemu_adapter, qemu_build, recipe
+
+        store.check(not tail, "qemu takes build and scope options, not an external adapter command")
+        args.id = args.id or datetime.now(UTC).strftime("Q%Y%m%dT%H%M%S%fZ")
+        store.check(store.ID.fullmatch(args.id), "invalid run ID")
+        store.check(not (root / "runs" / args.id).exists(), "run already recorded")
+        for ref in (args.compare_to, args.parent_run_id):
+            if ref:
+                store.check(store.ID.fullmatch(ref), "invalid referenced run ID")
+                store.check((root / "runs" / ref / "seal.json").is_file(), f"unknown referenced run: {ref}")
+        prepared = qemu_build.prepare(root, args)
+        if args.prepare_only:
+            return {"id": args.id, "recipe": str(prepared), "prepared": True}, 0
+        run = recipe.run(root, prepared, [sys.executable, "-B", qemu_adapter.__file__], args.timeout + 10)
+        site = report.publish(root)
+        return dict(brief(run), execution_status=run["execution_status"], recipe=str(prepared),
+                    site=str(site)), 0 if run["complete"] else 2
     if op == "recipe":
         from . import recipe
 
