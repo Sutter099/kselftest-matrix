@@ -6,6 +6,169 @@ from ksledger.serial import parse
 
 
 class SerialTests(unittest.TestCase):
+    def test_allocinfo_skip_compatibility_is_scoped_and_requires_a_complete_identifier(self):
+        entry = "alloc_tag:allocinfo_ioctl_test"
+        for target, payload, expected in [
+            (entry, "SKIP Skipping test_filename_filter", "test_filename_filter"),
+            (entry, "SKIP Skipping future_check_2", "future_check_2"),
+            (entry, "SKIP /proc/allocinfo unavailable", ""),
+            (entry, "SKIP Skipping test_filename_filter because unavailable", ""),
+            (entry, "SKIP Skipping", ""),
+            (entry, "SKIP Skipping 123", ""),
+            ("alloc_tag:other", "SKIP Skipping test_filename_filter", ""),
+        ]:
+            with self.subTest(target=target, payload=payload):
+                collection, program = target.split(":")
+                lines = [
+                    "1..1", f"# selftests: {collection}: {program}", "# 1..1",
+                    f"# ok 1 # {payload}", f"ok 1 selftests: {collection}: {program}",
+                ]
+                row = parse(lines, [target], detailed=True)["entries"][target]["subs"][0]
+                self.assertEqual((row["name"], row["status"], row["reason"], row["line"]),
+                                 (expected, "SKIP", payload, 4))
+                if expected:
+                    self.assertEqual(row["identity_source"], "skip_payload")
+                else:
+                    self.assertTrue(row["unnamed"])
+                    self.assertNotIn("identity_source", row)
+
+    def test_standard_allocinfo_names_work_unchanged_without_compatibility(self):
+        from unittest.mock import patch
+
+        from ksledger import _serial_compat as compat
+
+        entry = "alloc_tag:allocinfo_ioctl_test"
+        lines = [
+            "1..1", "# selftests: alloc_tag: allocinfo_ioctl_test", "# 1..3",
+            "# ok 1 test_filename_filter # SKIP Skipping different_name",
+            "# ok 2 test_function_filter",
+            "# not ok 3 test_lineno_filter # incorrect line number",
+            "not ok 1 selftests: alloc_tag: allocinfo_ioctl_test # exit=1",
+        ]
+        expected = parse(lines, [entry], detailed=True)
+        rows = expected["entries"][entry]["subs"]
+        self.assertEqual([(r["name"], r["status"]) for r in rows], [
+            ("test_filename_filter", "SKIP"), ("test_function_filter", "PASS"),
+            ("test_lineno_filter", "FAIL"),
+        ])
+        self.assertTrue(all("identity_source" not in r for r in rows))
+        with patch.object(compat, "directive_identity", side_effect=AssertionError("named result adapted")):
+            self.assertEqual(parse(lines, [entry], detailed=True), expected)
+
+    def test_emitter_payload_names_follow_status_and_order_not_ordinals(self):
+        fixtures = [
+            ("cgroup:test_core", "test_cgcore_future_2", "SKIP test_cgcore_future_2",
+             "test_cgcore_other", "SKIP test_cgcore_other"),
+            ("cgroup:test_cpu", "test_cpucg_future_2", "SKIP test_cpucg_future_2",
+             "test_cpucg_other", "SKIP test_cpucg_other"),
+            ("cgroup:test_memcontrol", "test_memcg_future_2", "SKIP test_memcg_future_2",
+             "test_memcg_other", "SKIP test_memcg_other"),
+            ("cgroup:test_stress.sh", "test_cgcore_future_2", "SKIP test_cgcore_future_2",
+             "test_cgcore_other", "SKIP test_cgcore_other"),
+            ("net:udp_splice_checksum", "IPv4 unconnected future-fragments",
+             "SKIP IPv4 unconnected future-fragments: address family unavailable",
+             "IPv4-mapped connected other-fragments",
+             "SKIP IPv4-mapped connected other-fragments: required pipe capacity unavailable"),
+            ("vDSO:vdso_test_abi", "__vdso_clock_gettime64 CLOCK_REALTIME",
+             "SKIP __vdso_clock_gettime64 CLOCK_REALTIME", "__kernel_time", "SKIP __kernel_time"),
+            ("timers:nanosleep", "CLOCK_BOOTTIME_ALARM", "SKIP CLOCK_BOOTTIME_ALARM",
+             "CLOCK_BOOTTIME_ALARM (remaining)", "SKIP CLOCK_BOOTTIME_ALARM (remaining)"),
+        ]
+        for key, first, first_reason, second, second_reason in fixtures:
+            collection, program = key.split(":")
+            for outcomes in [
+                [f"ok 1 # {first_reason}", f"ok 2 # {second_reason}"],
+                [f"not ok 1 {second}", f"ok 2 {first}"],
+            ]:
+                with self.subTest(key=key, outcomes=outcomes):
+                    lines = ["1..1", f"# selftests: {collection}: {program}", "# 1..2",
+                             *(f"# {s}" for s in outcomes), f"ok 1 selftests: {collection}: {program}"]
+                    rows = parse(lines, [key], detailed=True)["entries"][key]["subs"]
+                    self.assertEqual({tuple(r["path"]) for r in rows}, {(first,), (second,)})
+                    self.assertFalse(any(r.get("ambiguous") for r in rows))
+                    if "#" in outcomes[0]:
+                        self.assertEqual([(r["status"], r["reason"], r["line"], r["identity_source"]) for r in rows],
+                                         [("SKIP", first_reason, 4, "skip_payload"),
+                                          ("SKIP", second_reason, 5, "skip_payload")])
+                    else:
+                        self.assertEqual([r["status"] for r in rows], ["FAIL", "PASS"])
+                        self.assertTrue(all("identity_source" not in r for r in rows))
+
+    def test_directive_adapters_require_complete_scoped_formats(self):
+        cases = [
+            ("cgroup:test_core", "SKIP test_cpucg_future"),
+            ("cgroup:test_cpu", "SKIP test_cpucg_future unavailable"),
+            ("cgroup:test_memcontrol", "SKIP memory controller isn't available"),
+            ("cgroup:test_stress.sh", "SKIP cgroup v2 isn't mounted"),
+            ("net:udp_splice_checksum", "SKIP address family unavailable"),
+            ("net:udp_splice_checksum", "SKIP IPv4 unconnected ordinary-control"),
+            ("net:udp_splice_checksum", "SKIP IPv4 connected case: unavailable # TIMEOUT"),
+            ("vDSO:vdso_test_abi", "SKIP AT_SYSINFO_EHDR is not present!"),
+            ("vDSO:vdso_test_abi", "SKIP __vdso_clock_gettime64 CLOCK_REALTIME unavailable"),
+            ("timers:nanosleep", "SKIP CLOCK_BOOTTIME_ALARM isn't supported"),
+            ("timens:timens", "SKIP CLOCK_BOOTTIME_ALARM isn't supported"),
+            ("timens:clock_nanosleep", "SKIP CLOCK_BOOTTIME_ALARM isn't supported"),
+            ("other:probe", "SKIP __vdso_time"),
+        ]
+        for key, reason in cases:
+            collection, program = key.split(":")
+            with self.subTest(key=key, reason=reason):
+                lines = ["1..1", f"# selftests: {collection}: {program}", "# 1..2",
+                         f"# ok 1 # {reason}", f"# ok 2 # {reason}",
+                         f"ok 1 selftests: {collection}: {program}"]
+                rows = parse(lines, [key], detailed=True)["entries"][key]["subs"]
+                self.assertEqual([r["line"] for r in rows], [4, 5])
+                for row in rows:
+                    self.assertEqual(row["reason"], reason)
+                    self.assertEqual(row["path"], [])
+                    self.assertTrue(row["unnamed"])
+                    self.assertTrue(row["unresolved_path"])
+                    self.assertNotIn("identity_source", row)
+
+    def test_standard_names_bypass_all_directive_adapters(self):
+        from unittest.mock import patch
+
+        from ksledger import _serial_compat as compat
+
+        for key in ("cgroup:test_core", "cgroup:test_cpu", "cgroup:test_memcontrol",
+                    "cgroup:test_stress.sh", "net:udp_splice_checksum", "vDSO:vdso_test_abi",
+                    "timers:nanosleep"):
+            collection, program = key.split(":")
+            with self.subTest(key=key), patch.object(
+                compat, "directive_identity", side_effect=AssertionError("named result adapted")
+            ):
+                lines = ["1..1", f"# selftests: {collection}: {program}", "# 1..3",
+                         "# ok 1 standard skip # SKIP unrelated reason", "# ok 2 standard pass",
+                         "# not ok 3 standard fail # diagnostic", f"ok 1 selftests: {collection}: {program}"]
+                rows = parse(lines, [key], detailed=True)["entries"][key]["subs"]
+                self.assertEqual([(r["path"], r["status"]) for r in rows], [
+                    (["standard skip"], "SKIP"), (["standard pass"], "PASS"), (["standard fail"], "FAIL"),
+                ])
+                self.assertTrue(all("identity_source" not in r for r in rows))
+
+    def test_repeated_recovered_names_still_cannot_pair(self):
+        key = "cgroup:test_stress.sh"
+        lines = ["1..1", "# selftests: cgroup: test_stress.sh", "# TAP version 13", "# 1..1",
+                 "# ok 1 # SKIP test_cgcore_lesser_ns_open", "# TAP version 13", "# 1..1",
+                 "# not ok 1 test_cgcore_lesser_ns_open", "ok 1 selftests: cgroup: test_stress.sh"]
+        rows = parse(lines, [key], detailed=True)["entries"][key]["subs"]
+        self.assertEqual([r["path"] for r in rows], [["test_cgcore_lesser_ns_open"]] * 2)
+        self.assertEqual([r["status"] for r in rows], ["SKIP", "FAIL"])
+        self.assertTrue(all(r["ambiguous"] and not r.get("unresolved_path") for r in rows))
+
+    def test_legacy_directive_display_is_not_changed_by_identity_adapters(self):
+        from unittest.mock import patch
+
+        from ksledger import _serial_compat as compat
+
+        key = "net:udp_splice_checksum"
+        reason = "SKIP IPv4 unconnected ordinary-control: address family unavailable"
+        with patch.object(compat, "directive_identity", side_effect=AssertionError("legacy adapted")):
+            row = parse(["1..1", "# selftests: net: udp_splice_checksum", "# 1..1",
+                         f"# ok 1 # {reason}", "ok 1 selftests: net: udp_splice_checksum"], [key])["entries"][key]
+        self.assertEqual(row["subs"], [{"name": reason.removeprefix("SKIP "), "status": "SKIP",
+                                       "line": 4, "reason": reason}])
+
     def test_runner_evidence(self):
         lines = iter(
             [

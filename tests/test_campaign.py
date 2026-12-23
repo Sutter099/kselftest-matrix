@@ -9,6 +9,56 @@ from ksledger import store
 
 
 class CaseIdentityTest(unittest.TestCase):
+    def test_allocinfo_legacy_and_standard_results_share_identity_across_runs(self):
+        from ksledger import campaign, serial
+
+        entry = "alloc_tag:allocinfo_ioctl_test"
+        names = ["test_filename_filter", "test_function_filter", "test_size_filter", "test_lineno_filter"]
+        catalog, outputs = {}, {}
+
+        def ingest(rid, order, standard=False):
+            lines = ["1..1", "# selftests: alloc_tag: allocinfo_ioctl_test", "# 1..4"]
+            if rid != "A":
+                lines.append("# # additional diagnostic shifts source lines")
+            for number, name in enumerate(order, 1):
+                if standard:
+                    verdict = (f"not ok {number} {name}" if name == "test_function_filter"
+                               else f"ok {number} {name}" +
+                               (" # SKIP unavailable" if name == "test_size_filter" else ""))
+                else:
+                    verdict = f"ok {number} # SKIP Skipping {name}"
+                lines.append("# " + verdict)
+            lines.extend(["ok 1 selftests: alloc_tag: allocinfo_ioctl_test", "# KSELFTEST-DONE"])
+            parsed = serial.parse(lines, [entry], done=lines[-1], detailed=True)
+            run = dict(parsed, id=rid, installed=[entry], planned=[entry], base=None,
+                       complete=not parsed["issues"], actual_serial_sha256="", platform="rv64",
+                       profile="default", env={"tests": "fixture"})
+            outputs[rid] = campaign.results(run, catalog)
+            return run
+
+        a = ingest("A", names)
+        b = ingest("B", list(reversed(names)))
+        c = ingest("C", list(reversed(names)), standard=True)
+        self.assertEqual(set(catalog), {campaign.identity(entry), *(
+            campaign.identity(entry, [name]) for name in names
+        )})
+        for run, expected in [(b, ["SKIP"] * 4), (c, ["PASS", "FAIL", "SKIP", "PASS"])]:
+            diff = campaign.difference(a, run, outputs, catalog, configs={"A": {}, run["id"]: {}})
+            rows = {row["case_id"]: row for row in diff["changes"]}
+            for index, (name, status) in enumerate(zip(names, expected)):
+                cid = campaign.identity(entry, [name])
+                before = outputs["A"]["cases"][cid]
+                after = outputs[run["id"]]["cases"][cid]
+                self.assertEqual((before["status"], after["status"]), ("SKIP", status))
+                self.assertEqual(before["reason"], f"SKIP Skipping {name}")
+                self.assertEqual(before["evidence"]["end"], 4 + index)
+                self.assertEqual(after["evidence"]["end"], 8 - index)
+                if run is b:
+                    self.assertNotIn(cid, rows)  # Line/ordinal changes are not test changes.
+                else:
+                    self.assertTrue(rows[cid]["comparable"])
+                    self.assertEqual((rows[cid]["before"], rows[cid]["after"]), (before, after))
+
     def test_case_labels_decode_components_once_without_changing_links(self):
         from html import escape
 
@@ -382,6 +432,54 @@ class CampaignTest(unittest.TestCase):
         skipped = latest("mm:map")
         self.assertIn('<td><i class="SKIP">1</i></td>', skipped)
         self.assertIn('No child verdicts were observed', skipped)
+
+    def test_unnamed_results_remain_visible_without_fake_cross_run_histories(self):
+        from ksledger import recipe
+        from ksledger.report import key
+
+        spec = store.read(self.root / "runs/A/recipe.json")
+        spec["paths"] = {k: "runs/A/config.txt" for k in ("kernel", "ramdisk", "config", "tests")}
+        spec["paths"]["inventory"] = "runs/A/kselftest-list.txt"
+        spec.update(scope="mm:map", compare_to="A", change={
+            "kind": "retest", "title": "Unnamed results", "what": "Replay", "why": "Keep evidence",
+        })
+        tap = ("1..1\n# selftests: mm: map\n# 1..2\n"
+               "# ok 1 # SKIP required feature unavailable <tag>\n# ok 2\n"
+               "ok 1 selftests: mm: map\n# KSELFTEST-DONE\n")
+        path = self.root / "recipe.json"
+        for rid in ("E", "F"):
+            spec["id"] = rid
+            store.save(path, spec)
+            recipe.run(self.root, path, [sys.executable, "-c", f"print({tap!r}, end='')"], 5)
+        self.cli()
+        for rid in ("E", "F"):
+            cases = store.read(self.site / "runs" / rid / "results.json")["cases"]
+            unresolved = {cid: row for cid, row in cases.items() if "observed_run" in row}
+            self.assertEqual(len(unresolved), 2)
+            page = (self.site / f"run-{rid}.html").read_text()
+            before, separator, section = page.partition('<section class="unresolved">')
+            self.assertTrue(separator)
+            self.assertNotIn("Unresolved observation (", before)
+            self.assertIn('class="SKIP">SKIP</i>', section)
+            self.assertIn('class="PASS">PASS</i>', section)
+            self.assertIn("required feature unavailable &lt;tag&gt;", section)
+            self.assertNotIn("UNOBSERVED", section)
+            pair = store.read(self.site / "diffs" / "A" / rid / "diff.json")
+            self.assertEqual(set(pair["unpaired"][rid]), set(unresolved))
+            self.assertFalse(set(unresolved) & {row["case_id"] for row in pair["changes"]})
+            for cid, row in unresolved.items():
+                self.assertEqual((row["observed_run"], row["identity_issue"]), (rid, "missing_name"))
+                self.assertEqual(row["path"], [])
+                self.assertIn(f'id="obs-{key(cid)}"', section)
+                self.assertFalse((self.site / f"case-{key(cid)}.html").exists())
+                obs = row["observations"][0]
+                line = obs["evidence"]["end"]
+                self.assertIn(f'href="evidence/{rid}/lines/1.html#L{line}"', section)
+            for name in ("tests.html", f"collection-{key('mm')}.html", f"case-{key('mm:map')}.html"):
+                text = (self.site / name).read_text()
+                self.assertIn('<section class="unresolved">', text)
+                self.assertIn(f'href="run-{rid}.html#obs-', text)
+                self.assertNotIn("!unknown", text)
 
     def test_english_history_and_colored_collection_numbers(self):
         self.cli("C")

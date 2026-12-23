@@ -51,6 +51,10 @@ def case_label(cid):
 
 
 def case_link(cid):
+    entry, separator, source = cid.partition("/!unknown/")
+    if separator:
+        rid, line = source.rsplit("/", 1)
+        return link(f"run-{rid}.html#obs-{key(cid)}", f"{case_label(entry)} / Unresolved observation ({rid}:L{line})")
     return link(f"case-{key(cid)}.html", case_label(cid))
 
 
@@ -136,6 +140,10 @@ def status(item):
     text = f'<i class="{s}">{s}</i>' + evidence
     if item["reason"]:
         text += "<small>" + escape(item["reason"]) + "</small>"
+    if item.get("identity_source") == "wrapper_start" or item.get("parent_identity_source") == "wrapper_start":
+        text += "<small>Parent identity from wrapper start: " + evidence_link(
+            {"evidence": item["identity_evidence"]}
+        ) + "; parent verdict missing</small>"
     for obs in item.get("observations", []):
         text += "<br>" + status(obs)
     if item.get("flags"):
@@ -280,6 +288,27 @@ def targeted_comparison(pair, result, base, planned):
     return active, excluded
 
 
+def unresolved_observations(records, *, anchors=False):
+    rows = []
+    for cid, meta, item in records:
+        issue = "Missing child name" if meta["identity_issue"] == "missing_name" else "Incomplete parent path"
+        limitation = escape(issue)
+        if meta["path"]:
+            limitation += "<small>Known path fragment: " + escape(" / ".join(meta["path"])) + "</small>"
+        label = case_link(cid)
+        if anchors:
+            label = f'<span id="obs-{key(cid)}">{label}</span>'
+        observed = item.get("observations", [item])
+        rows.append([label, limitation, "<br>".join(status(o) for o in observed)])
+    if not rows:
+        return ""
+    return ('<section class="unresolved"><h2>Unresolved observations</h2>'
+            '<p>These raw results lack a stable test identity. Verdicts and source lines are retained '
+            'per attempt; they are not separate named tests or cross-attempt changes.</p>'
+            + table(["Observation", "Identity limitation", "Verdict, diagnostic and evidence"], rows)
+            + '</section>')
+
+
 def run_page(site, r, outputs, diffs, related):
     rid = r["id"]
     result = outputs[rid]
@@ -334,6 +363,11 @@ def run_page(site, r, outputs, diffs, related):
             + "</h2>"
         )
         body += '<p class="warn">' + labels(pair["warnings"]) + "</p>"
+        unpaired = pair["unpaired"]
+        if any(unpaired.values()):
+            body += '<p>Unpaired observations: ' + " · ".join(
+                run_link(k) + f" ({len(ids)})" for k, ids in unpaired.items() if ids
+            ) + ". See each attempt's unresolved observations; no cross-attempt identity is inferred.</p>"
         if targeted:
             active, excluded = targeted_comparison(pair, result, outputs[a], planned)
             body += active
@@ -360,7 +394,8 @@ def run_page(site, r, outputs, diffs, related):
     observed = [
         [case_link(cid), status(row)]
         for cid, row in result["cases"].items()
-        if not targeted or (row["status"] != "OUT_OF_SCOPE" and (not diffs or row["path"]))
+        if "observed_run" not in row
+        and (not targeted or (row["status"] != "OUT_OF_SCOPE" and (not diffs or row["path"])))
     ]
     if observed:
         title = (
@@ -369,6 +404,9 @@ def run_page(site, r, outputs, diffs, related):
             else ("Observed children" if diffs else "Selected entries and observed children")
         )
         body += f"<h2>{title}</h2>" + table(["Entry or child", "Status and raw evidence"], observed)
+    body += unresolved_observations(
+        ((cid, row, row) for cid, row in result["cases"].items() if "observed_run" in row), anchors=True
+    )
     page(site, f"run-{rid}.html", rid + " · " + change["title"], body)
 
 
@@ -430,11 +468,17 @@ def render(site, runs, outputs, catalog, pairs):
             selected.setdefault(entry, rid)
     groups = defaultdict(list)
     children = defaultdict(list)
+    unresolved = defaultdict(list)
     for cid, meta in sorted(catalog.items()):
+        if "observed_run" in meta:
+            unresolved[meta["entry"]].append(cid)
+            continue
         groups[meta["collection"]].append(cid)
         if meta["path"]:
             children[meta["entry"]].append(cid)
     for cid, meta in catalog.items():
+        if "observed_run" in meta:
+            continue
         name = meta["collection"]
         relevant = selected.get(meta["entry"])
         if relevant:
@@ -469,11 +513,21 @@ def render(site, runs, outputs, catalog, pairs):
                     "<br>".join(refs) or "—",
                 ]
             )
+        if not meta["path"]:
+            body += unresolved_observations(
+                (c, catalog[c], outputs[catalog[c]["observed_run"]]["cases"][c])
+                for c in unresolved[meta["entry"]]
+            )
         body += table(["Attempt", "Change", "Status and reason", "Registered comparison", "Change records"], rows)
         page(site, f"case-{key(cid)}.html", case_label(cid), body)
     index = []
     for name, ids in groups.items():
         rows = []
+        unpaired = [
+            (cid, catalog[cid], outputs[catalog[cid]["observed_run"]]["cases"][cid])
+            for entry, cids in unresolved.items() if entry.partition(":")[0] == name
+            for cid in cids
+        ]
         for cid in ids:
             m = catalog[cid]
             item = lookup(outputs[latest], m, cid)
@@ -496,11 +550,16 @@ def render(site, runs, outputs, catalog, pairs):
             "<p>Attempts that selected this collection: "
             + " ".join(history)
             + "</p>"
-            + table(["Test history", "Path", f"{latest} (latest complete full run)"], rows),
+            + table(["Test history", "Path", f"{latest} (latest complete full run)"], rows)
+            + unresolved_observations(unpaired),
         )
     page(
         site,
         "tests.html",
         "Test index · All historical paths",
-        table(["Collection", "Test history", "Path", f"{latest} (latest complete full run)"], index),
+        table(["Collection", "Test history", "Path", f"{latest} (latest complete full run)"], index)
+        + unresolved_observations(
+            (cid, catalog[cid], outputs[catalog[cid]["observed_run"]]["cases"][cid])
+            for cids in unresolved.values() for cid in cids
+        ),
     )

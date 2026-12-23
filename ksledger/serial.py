@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from . import _kunit_parser as kunit
+from . import _serial_compat as compat
 from .kunit_printer import null_printer
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -30,13 +31,6 @@ _KUNIT_STATUS = {
     kunit.TestStatus.SUCCESS: "PASS",
     kunit.TestStatus.FAILURE: "FAIL",
     kunit.TestStatus.SKIPPED: "SKIP",
-}
-# Some emitters put a stable test name after the SKIP directive. Accept only
-# documented, entry-specific name formats, not arbitrary SKIP reasons.
-_SKIP_IDENTITIES = {
-    "riscv:pointer_masking": re.compile(
-        r"SKIP (PMLEN=(?:[0-9]|1[0-6]) (?:PR_GET_TAGGED_ADDR_CTRL|constraint|validity))"
-    ),
 }
 
 
@@ -110,6 +104,7 @@ class _Level:
     plan_line: int | None = None
     expected: int | None = None
     seen: int = 0
+    wrapper: tuple[str, int] | None = None
 
 
 class _Children:
@@ -120,10 +115,13 @@ class _Children:
         self.subs = entry["subs"]
         self.parents = entry.get("parents", [])
         self.detailed = "parents" in entry
-        self.skip_identity = _SKIP_IDENTITIES.get(key) if self.detailed else None
+        self.key = key
         self.levels: dict[int, _Level] = {}
         self.base_indent = base_indent
         self.indent_width = None
+        self.banner = None
+        self.pending_wrapper = None
+        self.wrapper_names = Counter()
 
     def flag(self, name: str) -> None:
         flags = self.entry["flags"]
@@ -156,6 +154,45 @@ class _Children:
                 else:
                     sub.update(ambiguous=True, unresolved_path=True)
 
+    def _orphan(self, block: _Level, *, restart_line: int | None = None) -> None:
+        if restart_line is None:
+            self._bad(block.start, "missing inner parent verdict")
+        else:
+            self._bad(restart_line, "nested TAP restarted before parent verdict")
+        if block.wrapper:
+            name, line = block.wrapper
+            self._prefix(block, name)
+            for rows, first in ((self.subs, block.first_leaf), (self.parents, block.first_parent)):
+                for i in range(first, len(rows)):
+                    row = rows[i]
+                    if not row.get("unresolved_path"):
+                        source = "parent_identity_source" if row.get("identity_source") else "identity_source"
+                        row[source] = "wrapper_start"
+                        row["identity_line"] = line
+        else:
+            self._prefix(block, "")
+
+    def _wrapper_banner(self, prefix: str, body: str, line: int) -> None:
+        # run_vmtests.sh frames a command with matching separators. Older
+        # BusyBox tr leaves an exactly reproducible non-dash separator.
+        if prefix == "# # " and (re.fullmatch(r"-{3,}", body) or compat.busybox_separator(body)):
+            if self.banner and self.banner[0] == body and self.banner[1]:
+                if child := self.close(1):
+                    self._orphan(child)
+                self.pending_wrapper = self.banner[1]
+                self.wrapper_names[self.pending_wrapper[0]] += 1
+                self.banner = None
+            else:
+                self.banner = (body, None)
+        elif prefix == "# # " and self.banner and self.banner[1] is None and body.startswith("running "):
+            command = body.removeprefix("running ")
+            # Match run_vmtests.sh pretty_name(), preserving all arguments.
+            name = re.sub(r"^(?:bash )?\./", "", command)
+            valid = re.fullmatch(r"-{3,}", self.banner[0]) or compat.busybox_separator(self.banner[0], body)
+            self.banner = (self.banner[0], (name, line)) if name and valid else None
+        else:
+            self.banner = None
+
     def close(self, depth: int = 0) -> _Level | None:
         """Close deeper plans. Return the block awaiting its parent verdict."""
         plan = None
@@ -163,12 +200,24 @@ class _Children:
             level, plan = self.levels.popitem()
             self._check(plan)
             if level > depth + 1:
-                self._bad(plan.start, "missing inner parent verdict")
                 if self.detailed:
-                    self._prefix(plan, "")
+                    self._orphan(plan)
+                else:
+                    self._bad(plan.start, "missing inner parent verdict")
+        if self.detailed and depth == 0:
+            self.pending_wrapper = None
+            self.banner = None
+            repeated = {name for name, count in self.wrapper_names.items() if count > 1}
+            if repeated:
+                for rows in (self.subs, self.parents):
+                    for sub in rows:
+                        if sub["path"] and sub["path"][0] in repeated:
+                            sub["ambiguous"] = True
         return plan
 
     def loss(self, line: int) -> None:
+        self.pending_wrapper = None
+        self.banner = None
         self.entry["warnings"].append(f"line {line}: omitted or truncated output")
         if child := self.close(1):
             self._prefix(child, "")
@@ -195,6 +244,8 @@ class _Children:
             return
         body = text[prefix.end() :]
         self._coverage(body)
+        if self.detailed:
+            self._wrapper_banner(prefix[0], body, line)
         # ksft_exit_fail() may emit a bailout after a complete plan.
         if body.startswith("Bail out!"):
             if self.detailed:
@@ -207,15 +258,13 @@ class _Children:
         child = self.close(depth)
         result = _inner_verdict(body, line, allow_unnamed=self.detailed)
         if self.detailed and child and not result:
-            self._bad(child.start, "missing inner parent verdict")
-            self._prefix(child, "")
+            self._orphan(child)
         block = child
         if header and depth in self.levels:
             block = self.levels.pop(depth)
             self._check(block)
             if self.detailed and depth > 1 and block.seen:
-                self._bad(line, "nested TAP restarted before parent verdict")
-                self._prefix(block, "")
+                self._orphan(block, restart_line=line)
                 block = None
         if depth not in self.levels:
             self.levels[depth] = (
@@ -223,6 +272,9 @@ class _Children:
                 if block
                 else _Level(len(self.subs), len(self.parents), line)
             )
+            if self.detailed and depth == 2:
+                self.levels[depth].wrapper = self.pending_wrapper
+        self.pending_wrapper = None
         plan = self.levels[depth]
         if header:
             return
@@ -247,17 +299,18 @@ class _Children:
         self._record(kind, name, reason, default, detail, child, depth, line)
 
     def _record(self, kind, name, reason, default, detail, child, depth, line):
-        name_from_skip = False
+        identity_source = None
         if not name and reason:
             if not self.detailed:
                 # Preserve legacy names used by sealed review citations.
                 match = re.match(r"(?:SKIP|XFAIL|XPASS|ERROR|TODO)\s+(.+)", reason, re.IGNORECASE)
                 if match:
                     name = match[1]
-            elif self.skip_identity and child is None and depth == 1:
-                if match := self.skip_identity.fullmatch(reason):
-                    name = match[1]
-                    name_from_skip = True
+            elif child is None:
+                wrapper = self.levels[depth].wrapper
+                name = compat.directive_identity(self.key, reason, depth, wrapper[0] if wrapper else None)
+                if name:
+                    identity_source = "skip_payload" if reason.startswith("SKIP ") else "directive_payload"
         status = _status(kind, reason, default)
         if status == "SKIP":
             self.flag("hidden_skip")
@@ -275,14 +328,17 @@ class _Children:
                 start=child.start if child else line,
                 raw=kind,
             )
-            if name_from_skip:
-                row["identity_source"] = "skip_payload"
+            if identity_source:
+                row["identity_source"] = identity_source
             if not name:
                 row["unnamed"] = True
             if not name or _LOSS.search(detail):
                 row.update(ambiguous=True, unresolved_path=True)
         if child and (self.detailed or child.first_leaf < len(self.subs)):
-            self._prefix(child, "" if row.get("unresolved_path") else name)
+            conflict = child.wrapper and name != child.wrapper[0]
+            if conflict:
+                self._bad(line, "wrapper start/verdict name mismatch")
+            self._prefix(child, "" if row.get("unresolved_path") or conflict else name)
             if self.detailed:
                 self.parents.append(row)
         else:

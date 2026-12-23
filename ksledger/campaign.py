@@ -7,7 +7,7 @@ from urllib.parse import quote
 from . import report, store
 from .compare import MISSING, category
 
-VERSION = {"schema": "ksledger.audit/1", "parser": "serial.detail/4"}
+VERSION = {"schema": "ksledger.audit/1", "parser": "serial.detail/7"}
 
 
 def identity(entry, path=()):
@@ -27,6 +27,14 @@ def observation(run, row) -> dict:
     item = {"status": row["status"], "reason": row["reason"], "evidence": evidence}
     if "identity_source" in row:
         item["identity_source"] = row["identity_source"]
+    if "parent_identity_source" in row:
+        item["parent_identity_source"] = row["parent_identity_source"]
+    if "identity_line" in row:
+        item["identity_evidence"] = {
+            "file": f"evidence/{run['id']}/serial.txt",
+            "start": row["identity_line"],
+            "end": row["identity_line"],
+        }
     return item
 
 
@@ -64,17 +72,24 @@ def results(run, catalog):
                 unresolved = item.get("unresolved_path")
                 if unresolved or item.get("unnamed") or not path:
                     child = f"{cid}/!unknown/{run['id']}/{item['line']}"
-                    path = ["Unknown parent path", *path] if unresolved and path else ["Unnamed"]
                 else:
                     child = identity(entry, path)
                 catalog[child] = dict(**meta, path=path)
+                if unresolved or item.get("unnamed") or not item["path"]:
+                    catalog[child].update(
+                        observed_run=run["id"],
+                        identity_issue="missing_name" if item.get("unnamed") or not item["path"] else "incomplete_path",
+                    )
                 grouped[child].append((level, item))
         for child, group in grouped.items():
             level, v = group[0]
             if len(group) > 1 or v.get("ambiguous") or row.get("ambiguous_top"):
                 item = unavailable("AMBIGUOUS", "Duplicate or missing name or incomplete path; not paired")
                 item["observations"] = [dict(observation(run, s), level=k) for k, s in group]
-                warnings.append(f"{child}: {item['reason']}")
+                if "observed_run" in catalog[child]:
+                    warnings.append(f"{catalog[child]['entry']} · line {v['line']}: Unresolved identity; raw verdict retained")
+                else:
+                    warnings.append(f"{child}: {item['reason']}")
             else:
                 item = dict(observation(run, v), level=level)
             cases[child] = item
@@ -119,8 +134,12 @@ def difference(a, b, results_by_run, catalog, configs) -> dict:
     if not a["complete"] or not b["complete"]:
         warnings.append("incomplete")
     rows = []
+    unpaired = {base: [], head: []}
     for cid in sorted(left["cases"].keys() | right["cases"].keys()):
         meta = catalog[cid]
+        if "observed_run" in meta:
+            unpaired[meta["observed_run"]].append(cid)
+            continue
         x, y = [lookup(r, meta, cid) for r in (left, right)]
         old, new = x["status"], y["status"]
         if old == new == "OUT_OF_SCOPE":
@@ -177,6 +196,7 @@ def difference(a, b, results_by_run, catalog, configs) -> dict:
         config_diff=config,
         warnings=warnings,
         changes=rows,
+        unpaired=unpaired,
     )
 
 
